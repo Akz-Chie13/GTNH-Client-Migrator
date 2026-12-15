@@ -558,25 +558,37 @@
       </Grid>
     </Border>
     <Border x:Name="Toast" Grid.Row="1" Grid.RowSpan="2" HorizontalAlignment="Left" VerticalAlignment="Bottom"
-            Margin="24,0,24,10" Padding="15,9,10,9" Visibility="Collapsed" MaxWidth="520" MinHeight="58"
+            Margin="24,0,24,14" Visibility="Collapsed" MinWidth="236" MaxWidth="460"
             Background="#163D46" CornerRadius="10" AutomationProperties.LiveSetting="Polite">
       <Border.Effect>
         <DropShadowEffect Color="#0D3440" Direction="270" ShadowDepth="2" BlurRadius="9" Opacity=".19"/>
       </Border.Effect>
       <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
-      <DockPanel>
-        <Path Style="{StaticResource LineIcon}" Stroke="#70E5C7" Width="22" Height="22" Margin="0,0,12,0"
-              Data="M21,11 A10,10 0 1 1 1,11 A10,10 0 1 1 21,11 Z M11,10 V16 M11,6.2 V6.6"/>
-        <Button x:Name="DismissToast" DockPanel.Dock="Right" ToolTip="关闭提示" AutomationProperties.Name="关闭提示"
-                Foreground="#CAE1E3" Background="Transparent" BorderThickness="0"
-                Width="30" Height="30" Margin="14,0,0,0" Padding="0">
-          <Path Style="{StaticResource LineIcon}" Width="14" Height="14" Data="M2,2 L12,12 M2,12 L12,2"/>
-        </Button>
-        <StackPanel VerticalAlignment="Center">
-          <TextBlock x:Name="ToastTitle" FontWeight="SemiBold" Foreground="White"/>
-          <TextBlock x:Name="ToastNote" Foreground="#D0E6E8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
-      </DockPanel>
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="45"/><RowDefinition Height="3"/></Grid.RowDefinitions>
+        <DockPanel Margin="14,2,8,0">
+          <Path x:Name="ToastIcon" Style="{StaticResource LineIcon}" Stroke="#70E5C7" Width="22" Height="22"
+                Margin="0,0,10,0" Data="M21,11 A10,10 0 1 1 1,11 A10,10 0 1 1 21,11 Z M6.5,11 L9.5,14 15.5,8"/>
+          <Button x:Name="DismissToast" DockPanel.Dock="Right" ToolTip="关闭提示" AutomationProperties.Name="关闭提示"
+                  Foreground="#CAE1E3" Background="Transparent" BorderThickness="0"
+                  Width="30" Height="30" Margin="15,0,0,0" Padding="0">
+            <Path Style="{StaticResource LineIcon}" Width="14" Height="14" Data="M2,2 L12,12 M2,12 L12,2"/>
+          </Button>
+          <TextBlock x:Name="ToastMessage" VerticalAlignment="Center" Foreground="White" FontWeight="SemiBold"
+                     TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <ProgressBar x:Name="ToastProgress" Grid.Row="1" Height="3" Margin="9,0" BorderThickness="0"
+                     Minimum="0" Maximum="1" Background="#38646C" Foreground="#63E3BF"
+                     IsHitTestVisible="False" Focusable="False" AutomationProperties.Name="提示显示时间">
+          <ProgressBar.Template>
+            <ControlTemplate TargetType="ProgressBar">
+              <Grid x:Name="PART_Track" Background="{TemplateBinding Background}">
+                <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}"/>
+              </Grid>
+            </ControlTemplate>
+          </ProgressBar.Template>
+        </ProgressBar>
+      </Grid>
     </Border>
   </Grid>
 </Window>

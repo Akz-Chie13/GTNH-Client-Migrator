@@ -19,7 +19,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.2.2.0")]
+[assembly: AssemblyVersion("1.2.3.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator
@@ -50,8 +50,8 @@ namespace GtnhMigrator
         readonly TextBlock backupInfo, backupText, status, note;
         readonly Button primary, recheck, details;
         readonly Border toast;
-        readonly DispatcherTimer toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        bool migrationTipShown, rollbackTipShown, settingsTipShown;
+        readonly ProgressBar toastProgress;
+        AnimationClock toastClock;
         bool rollback, busy, settingsOpen;
         bool downloadMissing = true;
         Plan preview;
@@ -84,13 +84,11 @@ namespace GtnhMigrator
             recheck = Button("Recheck");
             details = Button("Details");
             toast = Get<Border>("Toast");
-            toastTimer.Tick += (s, e) => HideToast();
-            toast.MouseEnter += (s, e) => toastTimer.Stop();
-            toast.MouseLeave += (s, e) => {
-                if (toast.Visibility == Visibility.Visible) toastTimer.Start();
-            };
+            toastProgress = Get<ProgressBar>("ToastProgress");
+            toast.MouseEnter += (s, e) => { if (toastClock != null) toastClock.Controller.Pause(); };
+            toast.MouseLeave += (s, e) => { if (toastClock != null) toastClock.Controller.Resume(); };
             Button("DismissToast").Click += (s, e) => HideToast();
-            View.Closed += (s, e) => toastTimer.Stop();
+            View.Closed += (s, e) => HideToast();
 
             Connect(source);
             Connect(target);
@@ -98,6 +96,7 @@ namespace GtnhMigrator
             Button("MoveMode").Click += (s, e) => Navigate(false);
             Button("UndoMode").Click += (s, e) => Navigate(true);
             Button("Swap").Click += (s, e) => {
+                if (source.Text == target.Text && oldOriginal == newOriginal) return;
                 string original = oldOriginal;
                 oldOriginal = newOriginal;
                 newOriginal = original;
@@ -105,6 +104,7 @@ namespace GtnhMigrator
                 source.Text = target.Text;
                 target.Text = previous;
                 ResetPlan();
+                ShowToast("已交换来源和目标");
             };
             Button("BackupPicker").Click += (s, e) => PickBackup();
             Button("Refresh").Click += (s, e) => PickBackup();
@@ -217,16 +217,6 @@ namespace GtnhMigrator
             if (String.IsNullOrWhiteSpace(target.Text)) Hint(target);
             ResetBackup();
             ResetPlan();
-            if (undo && !rollbackTipShown)
-            {
-                rollbackTipShown = true;
-                ShowToast("回滚前会检查文件", "如果迁移后有文件被修改，回滚会停止。");
-            }
-            else if (!undo && !migrationTipShown)
-            {
-                migrationTipShown = true;
-                ShowToast("包含单人存档，不迁移模组", OriginalHint());
-            }
         }
 
         void ResetBackup()
@@ -244,34 +234,47 @@ namespace GtnhMigrator
             UpdateButtons();
         }
 
-        string OriginalHint()
-        {
-            if (oldOriginal.Length > 0 && newOriginal.Length > 0)
-                return "将使用指定的两个原包比对设置。";
-            return downloadMissing ? "优先使用本地原包和缓存，缺少配置时从 GitHub 按需获取。" :
-                "仅使用本地原包和缓存，缺少配置时跳过整合包设置。";
-        }
-
         void HideToast()
         {
-            toastTimer.Stop();
+            if (toastClock != null)
+            {
+                toastClock.Controller.Remove();
+                toastClock = null;
+            }
             toast.Visibility = Visibility.Collapsed;
+            toastProgress.ApplyAnimationClock(RangeBase.ValueProperty, null);
+            toast.BeginAnimation(UIElement.OpacityProperty, null);
+            toast.RenderTransform.BeginAnimation(TranslateTransform.YProperty, null);
         }
 
-        void ShowToast(string title, string caption)
+        void ShowToast(string message)
         {
-            toastTimer.Stop();
-            Label("ToastTitle").Text = title;
-            Label("ToastNote").Text = caption;
-            if (toast.Visibility != Visibility.Visible && View.IsVisible && SystemParameters.ClientAreaAnimation)
+            bool opening = toast.Visibility != Visibility.Visible;
+            HideToast();
+            Label("ToastMessage").Text = message;
+            toast.Visibility = Visibility.Visible;
+            if (opening && View.IsVisible && SystemParameters.ClientAreaAnimation)
             {
                 var rise = new DoubleAnimation(9, 0, TimeSpan.FromMilliseconds(170)) {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
                 };
                 toast.RenderTransform.BeginAnimation(TranslateTransform.YProperty, rise);
             }
-            toast.Visibility = Visibility.Visible;
-            if (!toast.IsMouseOver) toastTimer.Start();
+
+            // The bar itself controls dismissal. A replaced notification cannot close its successor.
+            var clock = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(5)).CreateClock();
+            toastClock = clock;
+            clock.Completed += (s, e) => {
+                if (toastClock != clock) return;
+                if (!SystemParameters.ClientAreaAnimation) { HideToast(); return; }
+                var duration = TimeSpan.FromMilliseconds(160);
+                var fade = new DoubleAnimation(1, 0, duration);
+                fade.Completed += (sender, args) => { if (toastClock == clock) HideToast(); };
+                toast.RenderTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 10, duration));
+                toast.BeginAnimation(UIElement.OpacityProperty, fade);
+            };
+            toastProgress.ApplyAnimationClock(RangeBase.ValueProperty, clock);
+            if (toast.IsMouseOver) clock.Controller.Pause();
         }
 
         // Operational status is also used for confirmation and must outlive a notification.
@@ -467,18 +470,13 @@ namespace GtnhMigrator
                 Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
                 ShowSettings(true);
                 Get<ScrollViewer>("SettingsPage").ScrollToTop();
-                if (!settingsTipShown)
-                {
-                    settingsTipShown = true;
-                    ShowToast("更改自动应用", "设置仅在本次运行中生效。修改后请重新预览迁移。");
-                }
             };
             var downloads = Get<CheckBox>("DownloadMissing");
             downloads.Checked += (s, e) => {
-                if (settingsOpen) ShowToast("已开启按需下载", "预览时只获取本地缺少的原版配置。");
+                if (settingsOpen) ShowToast("已开启按需下载");
             };
             downloads.Unchecked += (s, e) => {
-                if (settingsOpen) ShowToast("已关闭按需下载", "本次运行将仅使用本地原包和缓存。");
+                if (settingsOpen) ShowToast("已关闭按需下载");
             };
             View.PreviewKeyDown += (s, e) => {
                 if (settingsOpen && e.Key == Key.Escape)
@@ -488,9 +486,10 @@ namespace GtnhMigrator
                 }
             };
             Button("Auto").Click += (s, e) => {
+                if (Get<TextBox>("OldPath").Text.Length == 0 && Get<TextBox>("NewPath").Text.Length == 0) return;
                 Get<TextBox>("OldPath").Clear();
                 Get<TextBox>("NewPath").Clear();
-                ShowToast("已恢复自动查找", "将按来源和目标版本查找原包，下载选项保持不变。");
+                ShowToast("已恢复自动查找原包");
             };
             foreach (var side in new[] { "Old", "New" })
             {
@@ -542,7 +541,7 @@ namespace GtnhMigrator
                 {
                     bool hadPreview = preview != null;
                     ResetPlan();
-                    ShowToast(hadPreview ? "设置已更改，请重新预览迁移" : "已应用迁移设置", OriginalHint());
+                    if (hadPreview) ShowToast("设置已更改，请重新预览迁移");
                 }
                 Button(undo ? "UndoMode" : "MoveMode").Focus();
             }
