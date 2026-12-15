@@ -1,0 +1,50 @@
+name: 报告问题
+description: 迁移、回滚、配置库或应用更新遇到异常
+title: "[问题] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        可以先查看[使用指南](https://github.com/Akz-Chie13/GTNH-Client-Migrator/blob/HEAD/docs/README.md)。这里的内容公开可见，请隐去用户名、完整路径、服务器地址和令牌。无需上传存档、配置包或备份。
+  - type: dropdown
+    id: area
+    attributes:
+      label: 在哪一步遇到问题
+      options:
+        - 启动应用或选择实例
+        - 预览或执行迁移
+        - 单人世界或地图
+        - 整合包设置或配置库
+        - 备份回滚
+        - 应用更新
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 迁移工具版本和 Windows 版本
+      description: 工具版本可在齿轮设置页查看。无法打开时可填写下载的版本或“不确定”。
+      placeholder: 例如 v1.4.1，Windows 11
+    validations:
+      required: true
+  - type: input
+    id: instances
+    attributes:
+      label: 来源与目标实例
+      description: 涉及游戏实例时，请注明两端的启动器、GTNH 版本和是否使用版本隔离。
+      placeholder: 例如 Prism 中的 GTNH 2.9.0 → 其他启动器中的 GTNH 2.9.1，已开启版本隔离
+  - type: textarea
+    id: steps
+    attributes:
+      label: 你做了哪些操作
+      placeholder: 从打开程序开始，按顺序描述操作和选项。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 实际结果和期望结果
+      description: 可粘贴脱敏后的报错原文。涉及迁移或回滚时，请说明是否已经写入文件。
+    validations:
+      required: true

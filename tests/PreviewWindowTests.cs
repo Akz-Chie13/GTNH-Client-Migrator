@@ -36,14 +36,12 @@ namespace GtnhMigrator
         }
 
         // A populated example independent of local originals, real saves, drive sizes and the network.
-        static Plan ExamplePreview()
+        static Plan ExamplePreview(bool withSettings)
         {
             var plan = new Plan {
                 Source = Make(@"样例\instances\齿轮镇生存", "2.9.0", true, false),
                 Target = Make(@"样例\instances\齿轮镇升级测试", "2.9.1", true, false),
-                WriteBytes = 1589137900, BackupBytes = 7899, AvailableBytes = 122322488900,
-                SettingsStatus = "已跳过整合包设置 · 配置库暂不可用", SettingsWarning = "配置库暂不可用",
-                LibraryStatus = "未能读取配置库索引"
+                WriteBytes = 1589137900, BackupBytes = 7899, AvailableBytes = 122322488900
             };
             plan.RenamedWorlds.Add(@"saves\齿轮镇 → saves\齿轮镇 (迁移)");
             Action<int, string, int, string> fill = (index, action, count, prefix) => {
@@ -60,6 +58,24 @@ namespace GtnhMigrator
             fill(5, "Unchanged", 2, @"saves\NEI\global\原有");
             fill(6, "Add", 862, @"saves\齿轮镇 (迁移)\");
             fill(6, "Unchanged", 56, @"saves\测试世界\");
+            if (withSettings)
+            {
+                plan.LibraryStatus = "已使用缓存";
+                plan.SettingsStatus = "已比对原版，合并 2 个，跳过 0 个";
+                plan.SettingsSources = "配置库 · GTNH " + plan.Source.Version + " → " + plan.Target.Version +
+                    "\n" + plan.SettingsStatus;
+                for (int i = 0; i < 38; i++)
+                    plan.Files.Add(new Change { Category = PackSettings.Label, Path = @"config\sample" + i + ".cfg",
+                        Action = i < 2 ? "Replace" : "Unchanged" });
+                plan.WriteBytes += 8192;
+                plan.BackupBytes += 8192;
+            }
+            else
+            {
+                plan.SettingsWarning = "配置库暂不可用";
+                plan.SettingsStatus = "已跳过整合包设置 · " + plan.SettingsWarning;
+                plan.LibraryStatus = "未能读取配置库索引";
+            }
             return plan;
         }
 
@@ -102,9 +118,16 @@ namespace GtnhMigrator
             var label = (TextBlock)view.FindName("PrimaryText");
             var selection = (CheckBox)view.FindName("IncludeWorlds");
             var stop = (Button)view.FindName("CancelPreview");
-            var sample = ExamplePreview();
+            var sample = ExamplePreview(true);
             source.Text = sample.Source.Game;
             target.Text = sample.Target.Game;
+            ui.ShowPreview(sample);
+            Render(view, "review-cached", 1004, 766);
+            Check(RowText(view, 7, "Location").Text == "config" && RowText(view, 7, "ReplaceCount").Text == "2" &&
+                RowText(view, 7, "SkipReason").Text == "" && sample.Replaces == 4 &&
+                ((TextBlock)view.FindName("LibraryStatus")).Text == "上次预览 · 已使用缓存",
+                "a cached comparison shows config counts and includes merges in the replacement total");
+            sample = ExamplePreview(false);
             ui.ShowPreview(sample);
             Render(view, "review-preview", 1004, 766);
             CheckPreviewLayout(view, "standard preview");

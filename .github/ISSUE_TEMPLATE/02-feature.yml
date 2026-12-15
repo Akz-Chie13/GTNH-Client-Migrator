@@ -1,0 +1,26 @@
+name: 功能建议
+description: 提议支持新的数据类型、启动器或操作方式
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前可以先[搜索已有建议](https://github.com/Akz-Chie13/GTNH-Client-Migrator/issues?q=is%3Aissue)。请避免公开个人路径、服务器地址、存档和账号信息。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 在哪一步遇到了什么困难？如果与特定启动器或 GTNH 版本有关，请一并说明。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 期望的结果
+      description: 可以举个例子。涉及文件迁移时，请说明已有同名文件时希望怎样处理。
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 目前的解决办法或其他补充

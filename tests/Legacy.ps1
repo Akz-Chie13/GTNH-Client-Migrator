@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
 # Exercise the original engine with only the temporary test paths. Do not call the menu.
-$bat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\GTNH-Client-Migrate.bat'))
+$bat = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\legacy\GTNH-Client-Migrate.bat'))
 $start = $bat.IndexOf('$migrationEngine =')
 $end = $bat.IndexOf('if ([Console]::IsInputRedirected)')
 if ($start -lt 0 -or $end -le $start) { throw 'BAT engine not found' }

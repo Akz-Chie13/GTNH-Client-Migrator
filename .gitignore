@@ -4,3 +4,9 @@
 *.user
 .vs/
 __pycache__/
+
+# Local game backups, test downloads and portable update copies
+.gtnh-migration/
+/GT_New_Horizons_*.zip
+/GTNH-Client-Migrator*.exe
+/GTNH-Client-Migrator*.exe.*.bak
