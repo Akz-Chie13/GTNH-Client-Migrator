@@ -522,24 +522,17 @@
         </Border>
       </StackPanel>
     </ScrollViewer>
-    <Border x:Name="SettingsFooter" Grid.Row="2" Visibility="Collapsed" Background="White"
-            BorderThickness="0,1,0,0" BorderBrush="#DAE5EA" Padding="25,16">
-      <DockPanel>
-        <Button x:Name="SettingsBack" Style="{StaticResource Action}" DockPanel.Dock="Right" ToolTip="返回上一页 (Esc)">
-          <StackPanel Orientation="Horizontal">
-            <Path Style="{StaticResource LineIcon}" Data="M16,8 H1 M7,2 L1,8 7,14" StrokeThickness="2"/>
-            <TextBlock x:Name="BackText" Text="返回数据迁移" Margin="12,0,0,0"/>
-          </StackPanel>
-        </Button>
-        <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}" Margin="0,0,12,0"
-              Data="M19,10 A9,9 0 1 1 1,10 A9,9 0 1 1 19,10 Z M10,5 V10 L13.5,12"/>
-        <StackPanel VerticalAlignment="Center">
-          <TextBlock Text="更改自动应用" FontWeight="SemiBold"/>
-          <TextBlock Style="{StaticResource Small}" Margin="0,3,0,0" Text="退出程序后恢复默认设置。修改后请重新预览迁移。"/>
-        </StackPanel>
-      </DockPanel>
-    </Border>
-    <Border x:Name="WorkFooter" Grid.Row="2" Background="White" BorderThickness="0,1,0,0" BorderBrush="#DAE5EA" Padding="25,16">
+    <Border x:Name="WorkFooter" Grid.Row="2" BorderThickness="0,1,0,0" Padding="25,16">
+      <Border.Style>
+        <Style TargetType="Border">
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding Visibility, ElementName=WorkStatus}" Value="Visible">
+              <Setter Property="Background" Value="White"/>
+              <Setter Property="BorderBrush" Value="#DAE5EA"/>
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Border.Style>
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
         <StackPanel Orientation="Horizontal" Grid.Column="1" Margin="15,0,0,0">
@@ -552,7 +545,7 @@
             </StackPanel>
           </Button>
         </StackPanel>
-        <DockPanel VerticalAlignment="Center">
+        <DockPanel x:Name="WorkStatus" Visibility="Collapsed" VerticalAlignment="Center">
           <Path Data="M10,1 L18,4 V10 Q18,16 10,20 Q2,16 2,10 V4 Z M6,10 L9,13 14,7"
                 Stroke="{StaticResource Teal}" StrokeThickness="1.7" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,12,0"/>
           <StackPanel VerticalAlignment="Center">
@@ -563,6 +556,27 @@
         <ProgressBar x:Name="Progress" Grid.ColumnSpan="2" VerticalAlignment="Top" Margin="-25,-16,-25,0" Height="3"
                      Visibility="Collapsed" IsIndeterminate="True" BorderThickness="0" Background="#E7F5F1" Foreground="{StaticResource Teal}"/>
       </Grid>
+    </Border>
+    <Border x:Name="Toast" Grid.Row="1" Grid.RowSpan="2" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+            Margin="24,0,24,10" Padding="15,9,10,9" Visibility="Collapsed" MaxWidth="520" MinHeight="58"
+            Background="#163D46" CornerRadius="10" AutomationProperties.LiveSetting="Polite">
+      <Border.Effect>
+        <DropShadowEffect Color="#0D3440" Direction="270" ShadowDepth="2" BlurRadius="9" Opacity=".19"/>
+      </Border.Effect>
+      <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+      <DockPanel>
+        <Path Style="{StaticResource LineIcon}" Stroke="#70E5C7" Width="22" Height="22" Margin="0,0,12,0"
+              Data="M21,11 A10,10 0 1 1 1,11 A10,10 0 1 1 21,11 Z M11,10 V16 M11,6.2 V6.6"/>
+        <Button x:Name="DismissToast" DockPanel.Dock="Right" ToolTip="关闭提示" AutomationProperties.Name="关闭提示"
+                Foreground="#CAE1E3" Background="Transparent" BorderThickness="0"
+                Width="30" Height="30" Margin="14,0,0,0" Padding="0">
+          <Path Style="{StaticResource LineIcon}" Width="14" Height="14" Data="M2,2 L12,12 M2,12 L12,2"/>
+        </Button>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock x:Name="ToastTitle" FontWeight="SemiBold" Foreground="White"/>
+          <TextBlock x:Name="ToastNote" Foreground="#D0E6E8" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </DockPanel>
     </Border>
   </Grid>
 </Window>

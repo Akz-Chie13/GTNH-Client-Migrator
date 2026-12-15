@@ -12,13 +12,14 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.2.1.0")]
+[assembly: AssemblyVersion("1.2.2.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator
@@ -48,6 +49,9 @@ namespace GtnhMigrator
         readonly TextBox source, target;
         readonly TextBlock backupInfo, backupText, status, note;
         readonly Button primary, recheck, details;
+        readonly Border toast;
+        readonly DispatcherTimer toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        bool migrationTipShown, rollbackTipShown, settingsTipShown;
         bool rollback, busy, settingsOpen;
         bool downloadMissing = true;
         Plan preview;
@@ -79,6 +83,14 @@ namespace GtnhMigrator
             primary = Button("Primary");
             recheck = Button("Recheck");
             details = Button("Details");
+            toast = Get<Border>("Toast");
+            toastTimer.Tick += (s, e) => HideToast();
+            toast.MouseEnter += (s, e) => toastTimer.Stop();
+            toast.MouseLeave += (s, e) => {
+                if (toast.Visibility == Visibility.Visible) toastTimer.Start();
+            };
+            Button("DismissToast").Click += (s, e) => HideToast();
+            View.Closed += (s, e) => toastTimer.Stop();
 
             Connect(source);
             Connect(target);
@@ -184,6 +196,7 @@ namespace GtnhMigrator
 
         void SetMode(bool undo)
         {
+            HideToast();
             rollback = undo;
             Button("MoveMode").Tag = undo ? "Inactive" : "Active";
             Button("UndoMode").Tag = undo ? "Active" : "Inactive";
@@ -204,6 +217,16 @@ namespace GtnhMigrator
             if (String.IsNullOrWhiteSpace(target.Text)) Hint(target);
             ResetBackup();
             ResetPlan();
+            if (undo && !rollbackTipShown)
+            {
+                rollbackTipShown = true;
+                ShowToast("回滚前会检查文件", "如果迁移后有文件被修改，回滚会停止。");
+            }
+            else if (!undo && !migrationTipShown)
+            {
+                migrationTipShown = true;
+                ShowToast("包含单人存档，不迁移模组", OriginalHint());
+            }
         }
 
         void ResetBackup()
@@ -217,17 +240,45 @@ namespace GtnhMigrator
         {
             preview = null;
             ShowRows(null);
-            string hint = !String.IsNullOrWhiteSpace(oldOriginal) && !String.IsNullOrWhiteSpace(newOriginal) ?
-                "使用指定的两个原包比对设置。只合并结构兼容的个人改动。" :
-                downloadMissing ? "优先使用本地原包和缓存。缺少原版配置时从 GitHub 按需获取。" :
-                "仅使用本地原包和缓存。找不到原版配置时跳过整合包设置。";
-            SetStatus(rollback ? "回滚前会检查文件是否被修改" : "包含单人存档，不迁移模组",
-                rollback ? "若有文件在迁移后被改动，将停止回滚。" : hint);
+            SetStatus("", "");
             UpdateButtons();
         }
 
+        string OriginalHint()
+        {
+            if (oldOriginal.Length > 0 && newOriginal.Length > 0)
+                return "将使用指定的两个原包比对设置。";
+            return downloadMissing ? "优先使用本地原包和缓存，缺少配置时从 GitHub 按需获取。" :
+                "仅使用本地原包和缓存，缺少配置时跳过整合包设置。";
+        }
+
+        void HideToast()
+        {
+            toastTimer.Stop();
+            toast.Visibility = Visibility.Collapsed;
+        }
+
+        void ShowToast(string title, string caption)
+        {
+            toastTimer.Stop();
+            Label("ToastTitle").Text = title;
+            Label("ToastNote").Text = caption;
+            if (toast.Visibility != Visibility.Visible && View.IsVisible && SystemParameters.ClientAreaAnimation)
+            {
+                var rise = new DoubleAnimation(9, 0, TimeSpan.FromMilliseconds(170)) {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }, FillBehavior = FillBehavior.Stop
+                };
+                toast.RenderTransform.BeginAnimation(TranslateTransform.YProperty, rise);
+            }
+            toast.Visibility = Visibility.Visible;
+            if (!toast.IsMouseOver) toastTimer.Start();
+        }
+
+        // Operational status is also used for confirmation and must outlive a notification.
         void SetStatus(string title, string caption)
         {
+            if (title.Length > 0) HideToast();
+            Get<DockPanel>("WorkStatus").Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             status.Text = title;
             note.Text = caption;
         }
@@ -249,6 +300,7 @@ namespace GtnhMigrator
         void SetBusy(bool active)
         {
             busy = active;
+            if (active) HideToast();
             Get<Grid>("Inputs").IsEnabled = !active;
             Get<StackPanel>("Navigation").IsEnabled = !active;
             recheck.IsEnabled = details.IsEnabled = !active;
@@ -400,7 +452,7 @@ namespace GtnhMigrator
         {
             // Keep both sections in reach on short displays, without shrinking text or controls.
             Get<ScrollViewer>("SettingsPage").SizeChanged += (s, e) => {
-                bool compact = e.NewSize.Height < 465;
+                bool compact = e.NewSize.Height < 540;
                 Get<StackPanel>("SettingsBody").Margin = compact ? new Thickness(24, 10, 24, 10) : new Thickness(24, 19, 24, 18);
                 Label("SettingsTitle").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
                 Get<Border>("OriginalHeader").Height = Get<Border>("LibraryHeader").Height = compact ? 43 : 55;
@@ -413,11 +465,21 @@ namespace GtnhMigrator
                 Get<TextBox>("OldPath").Text = oldOriginal;
                 Get<TextBox>("NewPath").Text = newOriginal;
                 Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
-                Label("BackText").Text = rollback ? "返回备份回滚" : "返回数据迁移";
                 ShowSettings(true);
                 Get<ScrollViewer>("SettingsPage").ScrollToTop();
+                if (!settingsTipShown)
+                {
+                    settingsTipShown = true;
+                    ShowToast("更改自动应用", "设置仅在本次运行中生效。修改后请重新预览迁移。");
+                }
             };
-            Button("SettingsBack").Click += (s, e) => Navigate(rollback);
+            var downloads = Get<CheckBox>("DownloadMissing");
+            downloads.Checked += (s, e) => {
+                if (settingsOpen) ShowToast("已开启按需下载", "预览时只获取本地缺少的原版配置。");
+            };
+            downloads.Unchecked += (s, e) => {
+                if (settingsOpen) ShowToast("已关闭按需下载", "本次运行将仅使用本地原包和缓存。");
+            };
             View.PreviewKeyDown += (s, e) => {
                 if (settingsOpen && e.Key == Key.Escape)
                 {
@@ -428,6 +490,7 @@ namespace GtnhMigrator
             Button("Auto").Click += (s, e) => {
                 Get<TextBox>("OldPath").Clear();
                 Get<TextBox>("NewPath").Clear();
+                ShowToast("已恢复自动查找", "将按来源和目标版本查找原包，下载选项保持不变。");
             };
             foreach (var side in new[] { "Old", "New" })
             {
@@ -452,9 +515,9 @@ namespace GtnhMigrator
 
         void ShowSettings(bool open)
         {
+            HideToast();
             settingsOpen = open;
-            Get<ScrollViewer>("SettingsPage").Visibility = Get<Border>("SettingsFooter").Visibility =
-                open ? Visibility.Visible : Visibility.Collapsed;
+            Get<ScrollViewer>("SettingsPage").Visibility = open ? Visibility.Visible : Visibility.Collapsed;
             Get<ScrollViewer>("WorkPage").Visibility = Get<Border>("WorkFooter").Visibility =
                 open ? Visibility.Collapsed : Visibility.Visible;
             Button("SettingsMode").Tag = open ? "Active" : "Inactive";
@@ -475,7 +538,12 @@ namespace GtnhMigrator
                 downloadMissing = download;
                 ShowSettings(false);
                 // Only the migration plan depends on the original configurations.
-                if (changed && !rollback && !undo) ResetPlan();
+                if (changed && !rollback && !undo)
+                {
+                    bool hadPreview = preview != null;
+                    ResetPlan();
+                    ShowToast(hadPreview ? "设置已更改，请重新预览迁移" : "已应用迁移设置", OriginalHint());
+                }
                 Button(undo ? "UndoMode" : "MoveMode").Focus();
             }
             if (rollback != undo) SetMode(undo);
