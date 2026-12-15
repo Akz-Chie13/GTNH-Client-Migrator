@@ -59,6 +59,41 @@ def download(url, stream, limit):
 
 
 class ConfigLibraryTests(unittest.TestCase):
+    def test_network_retry_discards_partial_download(self):
+        output = io.BytesIO()
+
+        def receive(request, stream, limit):
+            if not stream.tell() and attempt.call_count == 1:
+                stream.write(b"truncated")
+                raise lib.IncompleteRead(b"", 3)
+            stream.write(b"ok")
+            return "complete"
+
+        with patch.object(lib, "receive", side_effect=receive) as attempt, patch.object(lib.time, "sleep"):
+            self.assertEqual(lib.download(lib.HISTORY, output, lib.MIB), "complete")
+            self.assertEqual(attempt.call_count, 2)
+            self.assertEqual(output.getvalue(), b"ok")
+            attempt.reset_mock()
+            attempt.side_effect = lib.HTTPError(lib.HISTORY, 404, "missing", {}, None)
+            with self.assertRaises(lib.HTTPError):
+                lib.download(lib.HISTORY, output, lib.MIB)
+            self.assertEqual(attempt.call_count, 1)
+
+    def test_interrupted_index_publication_and_provenance(self):
+        clients = {"2.9.0": source("2.9.0")}
+        with tempfile.TemporaryDirectory() as folder, patch.object(lib, "download", side_effect=download):
+            output = Path(folder)
+            self.assertEqual(lib.update(output, clients), 0)
+            index = output / "index.json"
+            contents = json.loads(index.read_bytes())
+            index.unlink()
+            self.assertEqual(lib.update(output, clients), 0)
+            self.assertEqual(len(list((output / "packs").glob("*.zip"))), 1)
+            contents["versions"][0]["sourceSha256"] = "invalid"
+            index.write_text(json.dumps(contents), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                lib.load_index(output)
+
     def test_discovery_limits_hosts_paths_and_java(self):
         url = source("2.9.1")
         links = [url, url.replace("17-26", "8"), url.replace("Java", "Server_Java"),

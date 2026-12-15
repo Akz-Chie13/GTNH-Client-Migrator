@@ -167,6 +167,7 @@ namespace GtnhMigrator
             TestWorlds();
             TestSettings();
             TestLibrary();
+            TestUpdates();
             TestAcceptance();
             Put(source.Game, @"saves\测试世界\level.dat", "level");
             Put(source.Game, @"saves\测试世界\region\r.0.0.mca", "region");

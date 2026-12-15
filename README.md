@@ -2,6 +2,8 @@
 
 Windows 上的 GT New Horizons 客户端迁移工具。把单人世界和个人数据复制到新实例，使用配置库比对整合包设置，支持跨目录、跨磁盘和不同启动器。保留新版模组，确认后才写入。
 
+**[下载最新版 Windows 单文件 EXE](https://github.com/Akz-Chie13/GTNH-Client-Migrator/releases/latest/download/GTNH-Client-Migrator.exe)** · [版本说明与 SHA-256](https://github.com/Akz-Chie13/GTNH-Client-Migrator/releases/latest) · [配置库已收录版本](https://github.com/Akz-Chie13/GTNH-Client-Migrator/blob/config-library/index.json)
+
 ![GTNH 客户端迁移主窗口](docs/main.png)
 
 ## 使用 EXE
@@ -10,7 +12,7 @@ Windows 上的 GT New Horizons 客户端迁移工具。把单人世界和个人�
 
 1. 在启动器中安装好新版 GTNH，保留旧实例，关闭 Minecraft。
 2. 打开 EXE，分别填写**来源实例**和**目标实例**。可以粘贴路径、拖入文件夹、点「浏览」，或用「选择实例」查找 Prism 实例。两处路径可来自不同的磁盘和启动器。
-3. 核对输入框下方的 GTNH 版本和游戏路径。长路径可悬停查看。点「数据迁移」左边的齿轮进入「设置」，可查看配置库状态或关闭按需下载。
+3. 核对输入框下方的 GTNH 版本和游戏路径。长路径可悬停查看。点「数据迁移」左边的齿轮进入「设置」，可查看配置库状态、关闭按需下载或检查应用更新。
 4. 默认勾选「迁移单人世界」。如果只需要多人地图、个人设置等数据，可在预览前取消勾选，省去扫描单人存档的时间。预览后改选会自动重新计算。
 5. 点「预览迁移」，核对实例摘要、另存的世界数、跳过原因和磁盘空间。可点铅笔更改目录。长时间比对时可点「取消预览」或按 Esc。迁移和回滚的预览都不会写入游戏目录，正式执行期间不能取消。
 6. 「查看覆盖项」直接列出会被替换或合并的文件。「文件明细」支持搜索路径、设置键名和处理说明。**明细里的筛选只影响显示，改变迁移范围请使用主界面的勾选框。** 核实后点「开始迁移」，再次确认目标后执行。
@@ -18,6 +20,16 @@ Windows 上的 GT New Horizons 客户端迁移工具。把单人世界和个人�
 ![标准窗口的迁移预览示例](docs/preview.png)
 
 [查看窄窗口预览示例](docs/preview-narrow.png)。截图使用模拟数据。
+
+## 更新迁移工具
+
+首次从 BAT 或 1.3.1 及更早的 EXE 升级时，请手动下载一次新版。自 1.4.0 起，程序启动后会在后台向此仓库的 GitHub Releases 检查正式版。齿轮上的圆点表示有可用更新。可在「设置 → 应用更新」中关闭启动检查，选择会保存在当前 Windows 用户的本机设置中。关闭后仍可手动点「检查更新」。检查失败不会阻止迁移和回滚。
+
+点「下载并安装」并确认后，程序会核对 EXE 的发布路径、文件大小、GitHub 提供的 SHA-256、程序集名称和版本。校验通过后在原位置替换并重启工具，原文件名不变。更新会关闭当前预览，请重新选择目录。工具不会安装或升级 GTNH 游戏及模组。
+
+旧版保存在 EXE 旁的 `原文件名.v旧版本号.bak`，遇到同名文件会改用唯一编号。新版启动失败时程序会尝试恢复原文件。若需要手动恢复，先关闭工具，再把保留的旧版备份复制为另一个以 `.exe` 结尾的文件并运行。程序所在目录只读或被其他程序占用时，可从发布页下载到可写目录。
+
+![配置库和应用更新](docs/originals.png)
 
 ## 如何选目录
 
@@ -63,13 +75,11 @@ Windows 上的 GT New Horizons 客户端迁移工具。把单人世界和个人�
 
 **整合包设置只使用配置库中对应版本的原版配置。** 来源或目标缺少可用配置时，程序会跳过这一项，保留目标实例的 `config`。单人存档、地图、游戏选项和其他个人数据仍按预览迁移。回滚已有备份也不依赖配置库。
 
-点顶部齿轮可查看程序版本和配置库状态，切换「按需下载原版配置」。点击顶部的「数据迁移」或「备份回滚」切换页面，也可再次点击齿轮或按 `Esc` 返回。开关仅对本次运行生效，更改后需要重新预览迁移。回滚预览不受影响。
-
-![配置库设置](docs/originals.png)
+点顶部齿轮可查看上次预览的配置库使用情况，切换「按需下载原版配置」。点击顶部的「数据迁移」或「备份回滚」切换页面，也可再次点击齿轮或按 `Esc` 返回。配置库开关仅对本次运行生效，更改后需要重新预览迁移。回滚预览不受影响。
 
 - 预览时先检查 `%LOCALAPPDATA%\GTNH-Client-Migrator\config-v1` 中的配置库缓存。校验通过的配置包可离线使用。应用不再扫描本地客户端 ZIP、`originals` 目录或其他实例来查找原版配置。
 - 按需下载默认开启。缺少缓存时，程序只向 GitHub 配置库请求正式版索引和所需的配置包。同一版本只取一份，最多下载两个小包。程序会检查文件大小、SHA-256、压缩包内容和 GTNH 版本。请求不包含本地路径、存档或个人设置，也不下载完整客户端或模组。关闭开关后只用缓存。
-- **开发分支尚未启用线上配置库。** 没有匹配的缓存时，预览中的「整合包设置」会显示跳过原因。鼠标悬停在 `config` 上可查看详情。
+- [配置库](https://github.com/Akz-Chie13/GTNH-Client-Migrator/tree/config-library) 从 GTNH 2.9.0 起自动收录正式版。没有可用配置时，预览中的「整合包设置」会显示跳过原因。鼠标悬停在 `config` 上可查看详情。
 - 交换实例、切换按需下载或取消预览等操作会在左下角显示单行提示。底部进度条在 5 秒内走满后自动收起，悬停可暂停，也可以点击右侧 × 关闭。
 
 
@@ -97,9 +107,13 @@ JSON 对象数组需要在新旧原版配置和两个实例中都有可对应的
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
 ```
 
-一次编译同时更新 `dist\GTNH-Client-Migrator.exe` 和 `dist\GTNH-Client-Migrator-1.3.1.exe`，并核对清单版本、程序集版本、文件版本和 SHA-256。两份任选其一即可。构建前关闭正在运行的这两个文件。旧命令的 `-Versioned` 参数仍可使用，两份文件都会更新。省略 `-Test` 可只构建应用。
+一次编译同时更新 `dist\GTNH-Client-Migrator.exe` 和 `dist\GTNH-Client-Migrator-1.4.0.exe`，并核对清单版本、程序集版本、文件版本和 SHA-256。两份任选其一即可。构建前关闭正在运行的这两个文件。旧命令的 `-Versioned` 参数仍可使用，两份文件都会更新。省略 `-Test` 可只构建应用。
 
-测试使用临时实例和模拟下载，覆盖跨目录复制、同名世界和地图、设置换序与冲突、缓存校验、回滚中断与恢复、原 BAT 兼容及界面操作。窗口预览图输出到 `build`。Windows 构建检查在本地执行。要一并验证配置库脚本，请在构建成功后运行下方的 Python 离线测试。
+测试使用临时实例和模拟下载，覆盖跨目录复制、同名世界和地图、设置换序与冲突、缓存校验、回滚中断与恢复、原 BAT 兼容、界面操作、更新校验和运行中的 EXE 恢复。窗口预览图输出到 `build`。下方的 Python 离线测试用于验证配置库脚本。
+
+## 发布新版 EXE
+
+同步递增 `src/app.manifest` 和 `src/MainWindow.cs` 的三段版本号，第四段保持 0。可在 `docs/releases/vX.Y.Z.md` 填写发布说明。版本清单进入 `main` 后，[Windows 发布工作流](.github/workflows/release.yml) 在 Windows 上执行测试并构建。只有上传的草稿附件通过大小和 SHA-256 校验后，才会以 `vX.Y.Z` 发布为最新正式版。已存在的标签、草稿或更高版本会阻止重复发布。
 
 ## 维护配置库
 
@@ -107,7 +121,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
 
 脚本核对客户端结构和版本标记，筛选与 EXE 兼容的配置文件，保留文件内容，并附带来源及[上游许可说明](https://github.com/GTNewHorizons/GT-New-Horizons-Modpack/blob/master/LICENSE)。独立的 `config-library` 分支只保存 `index.json` 和 `packs/<SHA-256>.zip`。索引记录版本、包大小、配置包和原包的 SHA-256 及官方出处。生成失败的版本留待下次重试。
 
-[GitHub Actions 工作流](.github/workflows/config-library.yml) 仅允许在 `main` 上发布。开发分支推送不会启动任务。将工作流合入默认分支并允许 Actions 写入仓库内容后，首次推送会触发构建，此后计划每天北京时间 12:23 检查一次。也可从 Actions 手动填写正式版本号补录。定时任务受 [GitHub 的调度规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 限制。
+[配置库工作流](.github/workflows/config-library.yml) 仅允许在 `main` 上发布。计划每天北京时间 12:23 检查一次，也可从 [Actions](https://github.com/Akz-Chie13/GTNH-Client-Migrator/actions/workflows/config-library.yml) 手动填写正式版本号补录。没有缺失版本时不下载客户端、不提交变更。定时任务受 [GitHub 的调度规则](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) 限制。
 
 以下命令可在本地运行离线测试和检查已下载的原包，不会发布配置库。第二条命令需替换为实际 ZIP 路径及对应版本号。
 

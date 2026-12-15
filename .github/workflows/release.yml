@@ -1,0 +1,39 @@
+name: Windows portable release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/app.manifest
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: windows-portable-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Test configuration publisher
+        run: python -B -m unittest discover -s tools -v
+
+      - name: Build both portable copies and test the Windows application
+        shell: powershell
+        run: .\build.ps1 -Test
+
+      - name: Verify the uploaded draft and publish the stable EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .\tools\publish_release.ps1

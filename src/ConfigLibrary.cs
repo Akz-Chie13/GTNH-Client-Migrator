@@ -184,10 +184,12 @@ namespace GtnhMigrator
             var versions = new[] { from, to }.Distinct().ToArray();
             if (versions.Any(v => !Stable.IsMatch(v)))
             {
+                plan.LibraryStatus = "版本暂不支持";
                 plan.SettingsWarning = "配置库暂不支持此版本";
                 throw new InvalidDataException(plan.SettingsWarning);
             }
             var found = new Dictionary<string, string>();
+            plan.LibraryStatus = "缓存不可用";
             foreach (string version in versions)
             {
                 plan.PreviewToken.ThrowIfCancellationRequested();
@@ -195,25 +197,28 @@ namespace GtnhMigrator
                 if (file != null) found.Add(version, file);
             }
             var missing = versions.Where(v => !found.ContainsKey(v)).ToArray();
+            plan.LibraryStatus = missing.Length == 0 ? "已使用缓存" : "缺少缓存";
             if (allowNetwork && missing.Length > 0)
             {
                 report("配置库 · 正在查询版本索引");
                 plan.SettingsWarning = "配置库暂不可用";
                 plan.LibraryStatus = "未能读取配置库索引";
                 var catalog = Index(plan.PreviewToken);
-                plan.LibraryStatus = "配置库索引可用";
                 foreach (string version in missing)
                     if (!catalog.ContainsKey(version))
                     {
+                        plan.LibraryStatus = "未收录 " + version;
                         plan.SettingsWarning = "配置库未收录 GTNH " + version;
                         throw new InvalidDataException(plan.SettingsWarning);
                     }
                 foreach (string version in missing)
                 {
+                    plan.LibraryStatus = version + " 下载或校验失败";
                     plan.SettingsWarning = "未能获取 " + version + " 配置";
                     report("配置库 · 正在下载并校验 GTNH " + version + " 原版设置");
                     found.Add(version, Acquire(catalog[version], plan));
                 }
+                plan.LibraryStatus = "已下载并校验 " + missing.Length + " 个配置包";
                 plan.SettingsWarning = null;
             }
             found.TryGetValue(from, out older);

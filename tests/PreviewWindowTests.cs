@@ -42,7 +42,8 @@ namespace GtnhMigrator
                 Source = Make(@"样例\instances\齿轮镇生存", "2.9.0", true, false),
                 Target = Make(@"样例\instances\齿轮镇升级测试", "2.9.1", true, false),
                 WriteBytes = 1589137900, BackupBytes = 7899, AvailableBytes = 122322488900,
-                SettingsStatus = "已跳过整合包设置 · 配置库暂不可用", SettingsWarning = "配置库暂不可用"
+                SettingsStatus = "已跳过整合包设置 · 配置库暂不可用", SettingsWarning = "配置库暂不可用",
+                LibraryStatus = "未能读取配置库索引"
             };
             plan.RenamedWorlds.Add(@"saves\齿轮镇 → saves\齿轮镇 (迁移)");
             Action<int, string, int, string> fill = (index, action, count, prefix) => {
@@ -128,12 +129,12 @@ namespace GtnhMigrator
             Click(view, "SettingsMode");
             CheckPage(view, "SettingsMode");
             Check(((TextBlock)view.FindName("AppVersion")).Text.EndsWith(typeof(MainWindow).Assembly.GetName().Version.ToString(3)) &&
-                ((TextBlock)view.FindName("LibraryStatus")).Text.Contains("尚未发布"),
-                "settings gives executable version and explains unpublished online library");
+                ((TextBlock)view.FindName("LibraryStatus")).Text == "上次预览 · " + sample.LibraryStatus,
+                "settings gives executable version and the actual latest library result");
             ((CheckBox)view.FindName("DownloadMissing")).IsChecked = false;
             Click(view, "MoveMode");
             sample.AvailableBytes = 1024;
-            sample.LibraryStatus = "未能读取配置库索引";
+            sample.LibraryStatus = "未收录 2.10.0";
             ui.ShowPreview(sample);
             Render(view, "space", 799, 540);
             Check(!primary.IsEnabled && ((Button)view.FindName("Recheck")).IsEnabled &&

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from html.parser import HTMLParser
+from http.client import HTTPException, IncompleteRead
 import io
 import json
 from pathlib import Path
@@ -10,6 +11,8 @@ import re
 import stat
 import sys
 import tempfile
+import time
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
@@ -93,11 +96,29 @@ def download(url, output, limit):
     if url != HISTORY and not CLIENT.fullmatch(url):
         raise ValueError("Unexpected GTNH download URL")
     request = Request(url, headers={"User-Agent": "GTNH-Client-Migrator config library/1.0"})
+    for attempt in range(3):
+        try:
+            return receive(request, output, limit)
+        except (OSError, HTTPException) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+                if exc.code not in (408, 429, 500, 502, 503, 504):
+                    raise
+            if attempt == 2:
+                raise
+            # Never append a retried response to a partially received ZIP.
+            output.seek(0)
+            output.truncate()
+            print(f"Retrying {url}: {exc}", file=sys.stderr, flush=True)
+            time.sleep(2 ** (attempt + 1))
+
+
+def receive(request, output, limit):
     digest = hashlib.sha256()
     total = 0
     with build_opener(NoRedirect).open(request, timeout=90) as response:
         length = int(response.headers.get("Content-Length", 0))
-        if response.status != 200 or length > limit:
+        if response.status != 200 or not 0 <= length <= limit:
             raise ValueError("Invalid download status or size")
         while chunk := response.read(MIB):
             total += len(chunk)
@@ -106,7 +127,7 @@ def download(url, output, limit):
             digest.update(chunk)
             output.write(chunk)
         if not total or length and total != length:
-            raise ValueError("Incomplete download")
+            raise IncompleteRead(b"", max(0, length - total))
     return digest.hexdigest()
 
 
@@ -224,6 +245,7 @@ def load_index(library):
         source = CLIENT.fullmatch(item["source"])
         if (not source or source[1] != version or version in known
                 or not re.fullmatch("[a-f0-9]{64}", digest)
+                or not re.fullmatch("[a-f0-9]{64}", item.get("sourceSha256", ""))
                 or type(size) is not int or not 0 < size <= MAX_PACK):
             raise ValueError(f"Invalid library index entry for {version}")
         path = library / "packs" / (digest + ".zip")
@@ -250,13 +272,21 @@ def update(library, clients, requested=""):
             with tempfile.TemporaryFile() as client_file:
                 source_hash = download(url, client_file, 2 * 1024 * MIB)
                 pack = build_pack(client_file, version, url)
-        except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as exc:
+        except (OSError, HTTPException, ValueError, zipfile.BadZipFile, RuntimeError) as exc:
             print(f"Cannot build {version}: {exc}", file=sys.stderr)
             failed = True
             continue
         digest = hashlib.sha256(pack).hexdigest()
-        with (packs / (digest + ".zip")).open("xb") as target:
-            target.write(pack)
+        path = packs / (digest + ".zip")
+        if path.is_symlink():
+            raise ValueError("Invalid pack path")
+        if path.exists():
+            # A previous interrupted run may already have completed this ZIP.
+            if path.stat().st_size != len(pack) or path.read_bytes() != pack:
+                raise ValueError(f"Conflicting configuration ZIP for {version}")
+        else:
+            with path.open("xb") as target:
+                target.write(pack)
         known[version] = {"version": version, "sha256": digest, "size": len(pack),
                           "source": url, "sourceSha256": source_hash}
         print(f"Built {version}: {len(pack)} bytes, SHA-256 {digest}")

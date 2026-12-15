@@ -79,11 +79,13 @@ namespace GtnhMigrator
             Check(preview(false).SettingsSources == null && requests.Count == 0 && !Directory.Exists(cache),
                 "no requests or cache writes when disabled");
             var plan = preview(true);
+            Check(plan.LibraryStatus == "已下载并校验 2 个配置包", "report verified download count");
             Check(plan.SettingsSources != null && plan.Replaces == 1 && plan.Adds == 1 &&
                 requests.SequenceEqual(new[] { "index.json", first, second }) &&
                 File.ReadAllText(target) == "B:tips=true" && !Directory.Exists(b.BackupRoot),
                 "one index, two immutable packs, normal comparison without game writes");
             requests.Clear();
+            Check(preview(false).LibraryStatus == "已使用缓存", "report cache-only previews");
             Check(preview(false).Replaces == 1 && preview(true).Replaces == 1 && requests.Count == 0,
                 "offline and online reuse verified cache without polling");
             string cached = Directory.GetFiles(cache, older + "-*.zip").Single();

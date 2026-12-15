@@ -374,7 +374,7 @@
       <StackPanel x:Name="Navigation" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,25,0">
         <Button x:Name="SettingsMode" Tag="Inactive" Width="46" Height="46" Padding="0" Margin="0,0,12,0"
                 BorderBrush="#42707A" BorderThickness="1"
-                ToolTip="设置 · 配置库" AutomationProperties.Name="设置">
+                ToolTip="设置 · 配置库与应用更新" AutomationProperties.Name="设置">
           <Button.Style>
             <Style TargetType="Button" BasedOn="{StaticResource Mode}">
               <Style.Triggers>
@@ -384,12 +384,16 @@
               </Style.Triggers>
             </Style>
           </Button.Style>
-          <Path Style="{StaticResource LineIcon}" Width="22" Height="22"
+          <Grid>
+            <Path Style="{StaticResource LineIcon}" Width="22" Height="22"
                 Data="M9,1.5 H13 L13.6,4.1 14.9,4.65 17.2,3.25 19.75,5.8 18.35,8.1 18.9,9.4
                       21,10 V13 L18.65,13.65 18.1,14.95 19.35,17.1 16.8,19.65 14.5,18.25 13.2,18.8
                       12.6,21 H9.4 L8.8,18.8 7.5,18.25 5.2,19.65 2.65,17.1 3.9,14.95 3.35,13.65
                       1,13 V10 L3.1,9.4 3.65,8.1 2.25,5.8 4.8,3.25 7.1,4.65 8.4,4.1 Z
                       M14.45,11.3 A3.45,3.45 0 1 1 7.55,11.3 A3.45,3.45 0 1 1 14.45,11.3 Z"/>
+            <Ellipse x:Name="UpdateDot" Visibility="Collapsed" Width="9" Height="9" Fill="#FFBB52"
+                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-5,-5,0"/>
+          </Grid>
         </Button>
         <Border x:Name="ModeGroup" BorderBrush="#42707A" Background="#C40D2D39" BorderThickness="1" Padding="4" CornerRadius="10">
           <StackPanel x:Name="Modes" Orientation="Horizontal">
@@ -575,7 +579,7 @@
                 <TextBlock Text="配置库" Style="{StaticResource SectionHeading}"/>
                 <Border Background="#EDF2F4" Padding="9,3" Margin="12,0,0,0" CornerRadius="5"
                         HorizontalAlignment="Left" VerticalAlignment="Center">
-                  <TextBlock x:Name="LibraryStatus" Text="线上配置库尚未发布" Style="{StaticResource Small}"
+                  <TextBlock x:Name="LibraryStatus" Text="预览时检查" Style="{StaticResource Small}"
                              ToolTip="缺少对应版本的配置时，仅跳过整合包设置。"/>
                 </Border>
               </DockPanel>
@@ -597,6 +601,43 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
+              </StackPanel>
+            </DockPanel>
+          </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+          <StackPanel>
+            <Border Style="{StaticResource SectionBar}">
+              <DockPanel>
+                <Button x:Name="UpdateAction" DockPanel.Dock="Right" Content="检查更新" Height="32"
+                        MinWidth="92" Padding="14,0" FontSize="13" Margin="12,0,0,0"
+                        Background="#EDF8F5" BorderBrush="#B8E4DA" Foreground="{StaticResource Teal}">
+                  <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                      <Style.Triggers>
+                        <Trigger Property="Tag" Value="Install">
+                          <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Button.Style>
+                </Button>
+                <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}"
+                      Data="M2,3 V9 H8 M20,19 V13 H14 M2,9 A9,9 0 0 1 19.5,7 M20,13 A9,9 0 0 1 2.5,15"/>
+                <TextBlock Text="应用更新" Style="{StaticResource SectionHeading}"/>
+                <Border Background="#EDF2F4" Padding="9,3" Margin="12,0,0,0" CornerRadius="5"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <TextBlock x:Name="UpdateStatus" Text="尚未检查" Style="{StaticResource Small}"/>
+                </Border>
+              </DockPanel>
+            </Border>
+            <DockPanel Margin="23,17,23,19">
+              <CheckBox x:Name="AutoCheck" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="14,0,0,0"
+                        AutomationProperties.Name="启动时检查更新" Style="{StaticResource Switch}" IsChecked="True"/>
+              <StackPanel>
+                <TextBlock Text="启动时检查更新" FontWeight="SemiBold"/>
+                <TextBlock Margin="0,6,0,0" Foreground="{StaticResource Hint}" TextWrapping="Wrap" FontSize="13" LineHeight="20"
+                           Text="仅检查迁移工具的正式版。确认后下载并重启工具，不会更新游戏或模组。"/>
               </StackPanel>
             </DockPanel>
           </StackPanel>

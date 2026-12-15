@@ -145,11 +145,13 @@ namespace GtnhMigrator
             Check(new[] { "SettingsFooter", "SettingsBack", "BackText" }.All(name => view.FindName(name) == null),
                 "settings has no second footer or redundant back button");
             var download = (CheckBox)view.FindName("DownloadMissing");
+            TestUpdateView(ui);
             Render(view, "settings", 1004, 766);
             Check(toast.Visibility == Visibility.Collapsed, "first settings visit is silent");
             Check(new[] { "Auto", "OldPath", "NewPath", "OldZip", "NewZip", "OldFolder", "NewFolder", "OriginalHeader", "OriginalFields" }
                 .All(name => view.FindName(name) == null), "no local archive, directory or automatic discovery controls");
             Check(download.IsChecked == true, "download missing configurations enabled by default");
+            Check(((TextBlock)view.FindName("LibraryStatus")).Text == "预览时检查", "initial library status does not claim network access");
             // Keep previews offline. Freeze only this notification for deterministic screenshots.
             download.IsChecked = false;
             var countdown = (ProgressBar)view.FindName("ToastProgress");
@@ -162,11 +164,12 @@ namespace GtnhMigrator
             Check(gear.TranslatePoint(new Point(gear.ActualWidth, 0), group).X <= -10,
                 "independent gear stays clear of the switch on a narrow window");
             var page = (ScrollViewer)view.FindName("SettingsPage");
-            Check(!Descendants<TextBox>(page).Any() && Descendants<CheckBox>(page).Single() == download &&
-                !Descendants<TextBlock>(page).Any(t => t.Text.Contains("原包")), "only the library toggle remains in settings");
+            var autoCheck = (CheckBox)view.FindName("AutoCheck");
+            Check(!Descendants<TextBox>(page).Any() && Descendants<CheckBox>(page).SequenceEqual(new[] { download, autoCheck }) &&
+                !Descendants<TextBlock>(page).Any(t => t.Text.Contains("原包")), "separate library and EXE check switches without manual import");
             Check(page.ScrollableHeight < 1 && download.ActualHeight > 0 &&
-                download.TranslatePoint(new Point(0, download.ActualHeight), page).Y <= page.ActualHeight,
-                "download toggle fits the narrow settings viewport without scrolling");
+                autoCheck.TranslatePoint(new Point(0, autoCheck.ActualHeight), page).Y <= page.ActualHeight,
+                "both toggles fit the narrow settings viewport without scrolling");
             Click(view, "DismissToast");
             Check(toast.Visibility == Visibility.Collapsed, "the notification can be dismissed immediately");
             Render(view, "settings-clean", 1004, 766);
