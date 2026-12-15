@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "versions": [
+    {
+      "version": "2.9.3",
+      "sha256": "45c80637d11fd3abf9d62e8ce619716308f7a0506d0a36be2b740288b30bcdbc",
+      "size": 718377,
+      "source": "https://downloads.gtnewhorizons.com/Multi_mc_downloads/GT_New_Horizons_2.9.3_Java_17-26.zip",
+      "sourceSha256": "dab0362d995f99834b8a08ab97a5de416cb28e091acab49fd4defc2ac84581a1"
+    },
+    {
+      "version": "2.9.2",
+      "sha256": "06277c8ffe453bb91e77057a0b8fffde912240bd22ca0ff33d00c9911b20ac0f",
+      "size": 717509,
+      "source": "https://downloads.gtnewhorizons.com/Multi_mc_downloads/GT_New_Horizons_2.9.2_Java_17-26.zip",
+      "sourceSha256": "29b7df378d66c31eac220ddc1aa490e9c826f57c7b8538bece718e1957ae2997"
+    },
+    {
+      "version": "2.9.1",
+      "sha256": "10c9095245f9b843a0f7bfcdb4aaa22ad0f38e9266691ce95750ee6ea31da32e",
+      "size": 717434,
+      "source": "https://downloads.gtnewhorizons.com/Multi_mc_downloads/GT_New_Horizons_2.9.1_Java_17-26.zip",
+      "sourceSha256": "998875d413ed5d9b16fed9992844b61dcb82e819a15ea56e4eb868f68ea98327"
+    },
+    {
+      "version": "2.9.0",
+      "sha256": "e22ddc9192a3585515fd1f0ab7f9304383b9ec67e4ed30a7f531a1c76b4cca70",
+      "size": 714576,
+      "source": "https://downloads.gtnewhorizons.com/Multi_mc_downloads/GT_New_Horizons_2.9.0_Java_17-26.zip",
+      "sourceSha256": "6d0ebe7e6be18fb74b4fc920916cc5710e142a3f885072d324da05244d398b16"
+    }
+  ]
+}
