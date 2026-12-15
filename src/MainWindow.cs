@@ -20,7 +20,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator

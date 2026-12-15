@@ -18,6 +18,8 @@ namespace GtnhMigrator
     {
         internal const string BaseUrl =
             "https://raw.githubusercontent.com/Akz-Chie13/GTNH-Client-Migrator/config-library/";
+        internal const string ContentsUrl =
+            "https://api.github.com/repos/Akz-Chie13/GTNH-Client-Migrator/contents/";
         const int MaxIndex = 1024 * 1024, MaxArchive = 16 * 1024 * 1024;
         static readonly Regex Stable = new Regex(@"\A[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\z");
         static readonly Regex Digest = new Regex(@"\A[a-f0-9]{64}\z");
@@ -58,12 +60,19 @@ namespace GtnhMigrator
             {
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("GTNH-Client-Migrator/" +
                     typeof(ConfigLibrary).Assembly.GetName().Version.ToString(3));
+                if (uri.Host == "api.github.com")
+                {
+                    client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github.raw+json");
+                    client.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2026-03-10");
+                }
                 client.Timeout = TimeSpan.FromSeconds(15);
                 client.MaxResponseContentBufferSize = maxBytes;
                 using (var response = client.GetAsync(uri, token).GetAwaiter().GetResult())
                 {
-                    if (response.StatusCode == HttpStatusCode.NotFound)
-                        throw new InvalidDataException("配置库尚未提供所需文件。");
+                    int status = (int)response.StatusCode;
+                    if (status == 404) throw new IOException("配置库尚未提供所需文件。");
+                    if (status == 403 || status == 408 || status == 429 || status >= 500)
+                        throw new IOException("配置库暂时不可用（HTTP " + status + "）。");
                     if (response.StatusCode != HttpStatusCode.OK)
                         throw new InvalidDataException("配置库请求失败（HTTP " + (int)response.StatusCode + "）。");
                     return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
@@ -71,12 +80,12 @@ namespace GtnhMigrator
             }
         }
 
-        byte[] Request(string relative, int maxBytes, CancellationToken token)
+        byte[] Request(string relative, int maxBytes, CancellationToken token, bool api)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                var uri = new Uri(BaseUrl + relative);
+                var uri = new Uri(api ? ContentsUrl + relative + "?ref=config-library" : BaseUrl + relative);
                 byte[] data = fetch == null ? Download(uri, maxBytes, token) : fetch(uri, maxBytes);
                 token.ThrowIfCancellationRequested();
                 if (data == null || data.Length == 0 || data.Length > maxBytes)
@@ -91,12 +100,29 @@ namespace GtnhMigrator
             }
         }
 
-        Dictionary<string, Release> Index(CancellationToken token)
+        // The two HTTPS endpoints read the same public branch. Switch only on transport
+        // failures, once per file, and prefer the working endpoint for this preview.
+        Func<string, int, byte[]> Requests(CancellationToken token, Action<string> report)
+        {
+            bool api = false;
+            return (path, limit) => {
+                try { return Request(path, limit, token, api); }
+                catch (IOException)
+                {
+                    token.ThrowIfCancellationRequested();
+                    api = !api;
+                    report(api ? "配置库 · 正在通过 GitHub API 重试" : "配置库 · 正在通过 GitHub 原始文件地址重试");
+                    return Request(path, limit, token, api);
+                }
+            };
+        }
+
+        static Dictionary<string, Release> Index(Func<string, int, byte[]> request, CancellationToken token)
         {
             Catalog catalog;
             try
             {
-                using (var stream = new MemoryStream(Request("index.json", MaxIndex, token)))
+                using (var stream = new MemoryStream(request("index.json", MaxIndex)))
                     catalog = (Catalog)new DataContractJsonSerializer(typeof(Catalog)).ReadObject(stream);
             }
             catch (SerializationException ex) { throw new InvalidDataException("配置库索引格式错误。", ex); }
@@ -145,9 +171,9 @@ namespace GtnhMigrator
             return null;
         }
 
-        string Acquire(Release item, Plan plan)
+        string Acquire(Release item, Plan plan, Func<string, int, byte[]> request)
         {
-            byte[] bytes = Request("packs/" + item.Sha + ".zip", (int)item.Size, plan.PreviewToken);
+            byte[] bytes = request("packs/" + item.Sha + ".zip", (int)item.Size);
             if (bytes.LongLength != item.Size) throw new InvalidDataException("配置包长度与索引不符。");
             using (var data = new MemoryStream(bytes))
                 if (!String.Equals(Migration.Hash(data), item.Sha, StringComparison.OrdinalIgnoreCase))
@@ -203,7 +229,8 @@ namespace GtnhMigrator
                 report("配置库 · 正在查询版本索引");
                 plan.SettingsWarning = "配置库暂不可用";
                 plan.LibraryStatus = "未能读取配置库索引";
-                var catalog = Index(plan.PreviewToken);
+                var request = Requests(plan.PreviewToken, report);
+                var catalog = Index(request, plan.PreviewToken);
                 foreach (string version in missing)
                     if (!catalog.ContainsKey(version))
                     {
@@ -216,7 +243,7 @@ namespace GtnhMigrator
                     plan.LibraryStatus = version + " 下载或校验失败";
                     plan.SettingsWarning = "未能获取 " + version + " 配置";
                     report("配置库 · 正在下载并校验 GTNH " + version + " 原版设置");
-                    found.Add(version, Acquire(catalog[version], plan));
+                    found.Add(version, Acquire(catalog[version], plan, request));
                 }
                 plan.LibraryStatus = "已下载并校验 " + missing.Length + " 个配置包";
                 plan.SettingsWarning = null;
