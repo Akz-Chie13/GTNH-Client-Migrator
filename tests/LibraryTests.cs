@@ -96,25 +96,36 @@ namespace GtnhMigrator
             Check(Migration.Preview(a, same, Quiet, null, null, true, single).Replaces == 1 &&
                 requests.SequenceEqual(new[] { "index.json", first }), "one archive for matching versions");
             requests.Clear();
-            string local = Path.Combine(root, "original.zip");
-            File.WriteAllBytes(local, oldPack);
-            var hybrid = new ConfigLibrary(Path.Combine(root, "Library-Hybrid"), fixture);
-            Check(Migration.Preview(a, b, Quiet, local, null, true, hybrid).SettingsSources.Contains(local) &&
-                requests.SequenceEqual(new[] { "index.json", second }), "manual local original and one download");
+            string oldZip = Path.Combine(root, "GT_New_Horizons_" + older + "_Java_17-26.zip");
+            string newZip = Path.Combine(root, "GTNH-" + newer + "-Config.zip");
+            File.WriteAllBytes(oldZip, oldPack);
+            File.WriteAllBytes(newZip, newPack);
+            var empty = new ConfigLibrary(Path.Combine(root, "Library-Empty"), fixture);
+            var unstable = Make("Library-Beta", "71.2.4-beta", false, false);
+            var unsupported = Migration.Preview(a, unstable, Quiet, downloadMissing: true, library: empty);
+            Check(unsupported.SettingsWarning.Contains("暂不支持") && !unsupported.SettingsStatus.Contains("原包") &&
+                unsupported.Files.Single().Path == "options.txt" && requests.Count == 0,
+                "unsupported version skips settings without requesting an archive or contacting the library");
+            var noPacks = Migration.Preview(a, b, Quiet, library: empty);
+            Check(noPacks.SettingsSources == null && noPacks.Files.Single().Path == "options.txt" && requests.Count == 0,
+                "standard client and configuration ZIP names near an instance are ignored");
+            Check(Migration.Preview(a, b, Quiet, oldZip, newZip, false, empty).SettingsSources == null,
+                "legacy ZIP arguments cannot bypass library-only migration");
+            string backup = Migration.Apply(noPacks, Quiet);
+            Check(File.ReadAllText(target) == "B:tips=true" && File.ReadAllText(Path.Combine(b.Game, "options.txt")) == "personal",
+                "no library keeps target settings intact and migrates personal data");
+            Migration.Apply(Migration.PreviewRollback(b, Path.GetFileName(backup), Quiet), Quiet);
+            Check(Migration.Preview(a, b, Quiet, downloadMissing: true, library: single).Replaces == 1 &&
+                requests.SequenceEqual(new[] { "index.json", second }), "fetch only the missing library version even with both local ZIPs present");
             requests.Clear();
-            File.WriteAllBytes(Path.Combine(root, "GTNH-" + newer + "-Config.zip"), newPack);
-            Check(Migration.Preview(a, b, Quiet, local, null, true, library).SettingsSources.Contains("-Config.zip") &&
-                requests.Count == 0, "auto-discovered ZIP takes priority over cache");
-            string broken = Put(root, "GTNH-" + newer + "-Config.zip", "partial download");
-            Check(preview(false).Replaces == 1 && requests.Count == 0, "broken automatic ZIP does not hide valid cache");
-            Check(Migration.Preview(a, b, Quiet, local, broken, true, library).SettingsSources == null &&
-                requests.Count == 0, "explicit invalid original is never silently substituted");
-            File.Delete(broken);
+            Check(preview(false).Replaces == 1 && requests.Count == 0, "both versions available offline in the library cache");
 
             string rejected = Path.Combine(root, "Library-Rejected");
             Action<Func<Uri, int, byte[]>, string> reject = (fetch, reason) => {
                 var result = Migration.Preview(a, same, Quiet, null, null, true, new ConfigLibrary(rejected, fetch));
                 Check(result.SettingsSources == null && !String.IsNullOrEmpty(result.SettingsStatus) &&
+                    !String.IsNullOrEmpty(result.SettingsWarning) && !result.SettingsStatus.Contains("原包") &&
+                    !result.SettingsStatus.Contains("手动") &&
                     result.Files.Single().Path == "options.txt" &&
                     (!Directory.Exists(rejected) || Directory.GetFiles(rejected).Length == 0),
                     reason + " skips only settings and leaves no unverified files");
@@ -133,6 +144,8 @@ namespace GtnhMigrator
                 u.AbsoluteUri.EndsWith("index.json") ? Index(Record(older, bad)) : bad, reason);
             badPack(newPack, "wrong version marker");
             badPack(TestPack(older, "mods/test.jar"), "unexpected content");
+            badPack(TestPack(older, "server.properties"), "server marker");
+            badPack(TestPack(older, ".minecraft/config/client.cfg"), "nested full-client content");
             badPack(TestPack(older, "config/../test.cfg"), "unsafe path");
             badPack(TestPack(older, "config/TEST.cfg"), "case collision");
             badPack(new byte[20], "malformed ZIP");

@@ -42,7 +42,7 @@ namespace GtnhMigrator
                 Source = Make(@"样例\instances\齿轮镇生存", "2.9.0", true, false),
                 Target = Make(@"样例\instances\齿轮镇升级测试", "2.9.1", true, false),
                 WriteBytes = 1589137900, BackupBytes = 7899, AvailableBytes = 122322488900,
-                SettingsStatus = "未找到 2.9.1 原包，已跳过设置", SettingsWarning = "缺少 2.9.1 原包"
+                SettingsStatus = "已跳过整合包设置 · 配置库暂不可用", SettingsWarning = "配置库暂不可用"
             };
             plan.RenamedWorlds.Add(@"saves\齿轮镇 → saves\齿轮镇 (迁移)");
             Action<int, string, int, string> fill = (index, action, count, prefix) => {
@@ -66,8 +66,6 @@ namespace GtnhMigrator
         {
             var page = (ScrollViewer)view.FindName("WorkPage");
             var card = (Border)view.FindName("SummaryCard");
-            var button = Descendants<Button>((ItemsControl)view.FindName("Rows")).Single(b =>
-                b.Name == "ChooseOriginal" && b.Visibility == Visibility.Visible && b.ActualHeight > 0);
             var reason = RowText(view, 7, "SkipReason");
             var storage = (TextBlock)view.FindName("StorageSummary");
             var body = (FrameworkElement)view.Content;
@@ -76,17 +74,18 @@ namespace GtnhMigrator
                 primary.TranslatePoint(new Point(0, primary.ActualHeight), body).Y <= body.ActualHeight &&
                 storage.ActualHeight > 0, "footer actions and space line inside window at " + stage);
             Check(card.Visibility == Visibility.Visible && ((Border)view.FindName("InputCard")).Visibility == Visibility.Collapsed &&
-                page.ScrollableHeight < 1 && button.TranslatePoint(new Point(0, button.ActualHeight), page).Y <= page.ActualHeight,
-                "summary, all eight rows and original link fit " + stage);
+                page.ScrollableHeight < 1 && reason.ActualHeight > 0 &&
+                reason.TranslatePoint(new Point(0, reason.ActualHeight), page).Y <= page.ActualHeight,
+                "summary, all eight rows and library status fit " + stage);
             Check(Descendants<Button>(card).Count(b => b.ActualHeight > 0) == 2 &&
                 Descendants<TextBlock>(card).Any(t => t.Text == "齿轮镇升级测试" && t.ActualWidth >= 100) &&
                 Descendants<TextBlock>(card).Any(t => t.Text == "GTNH 2.9.0") &&
                 Descendants<TextBlock>(card).Any(t => t.Text.Contains(@"…\instances\齿轮镇生存") &&
                     ((string)t.ToolTip).EndsWith(@"齿轮镇生存\.minecraft")), "named editable instances with path tooltips in " + stage);
-            Check(reason.Text.Contains("缺少 2.9.1 原包") && reason.ActualWidth > 140 &&
-                reason.TranslatePoint(new Point(reason.ActualWidth, 0), button).X < 0 &&
+            Check(reason.Text == "已跳过，配置库暂不可用" && reason.ActualWidth > 120 &&
+                reason.TranslatePoint(new Point(reason.ActualWidth, 0), page).X <= page.ActualWidth &&
                 RowText(view, 0, "ReplaceCount").Text == "2" && RowText(view, 1, "ReplaceCount").Text == "—" &&
-                RowText(view, 6, "WorldCount").Text.Contains("1 个另存"), "missing pack, replacements and renamed world in " + stage);
+                RowText(view, 6, "WorldCount").Text.Contains("1 个另存"), "library skip reason, replacements and renamed world in " + stage);
             Check(storage.Text.Contains("写入 1.48 GiB") && storage.Text.Contains("备份 7.71 KiB") &&
                 storage.Text.Contains("目标盘可用") && storage.ActualWidth > 315 &&
                 storage.TranslatePoint(new Point(storage.ActualWidth, 0), (Button)view.FindName("Recheck")).X <= 0,
@@ -125,8 +124,8 @@ namespace GtnhMigrator
                 "clearing a display filter never changes selection or plan");
             var rows = (ItemsControl)view.FindName("Rows");
             var item = (ContentPresenter)rows.ItemContainerGenerator.ContainerFromIndex(7);
-            var choose = (Button)rows.ItemTemplate.FindName("ChooseOriginal", item);
-            choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(!Descendants<Button>(item).Any(), "a missing configuration never prompts manual import from preview");
+            Click(view, "SettingsMode");
             CheckPage(view, "SettingsMode");
             Check(((TextBlock)view.FindName("AppVersion")).Text.EndsWith(typeof(MainWindow).Assembly.GetName().Version.ToString(3)) &&
                 ((TextBlock)view.FindName("LibraryStatus")).Text.Contains("尚未发布"),

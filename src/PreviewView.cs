@@ -34,14 +34,6 @@ namespace GtnhMigrator
                     field.Focus();
                     field.SelectAll();
                 }));
-            Get<ItemsControl>("Rows").AddHandler(System.Windows.Controls.Button.ClickEvent,
-                new RoutedEventHandler((s, e) => {
-                    var link = e.OriginalSource as Button;
-                    if (busy || link == null || (string)link.Tag != "ChooseOriginal") return;
-                    ToggleSettings();
-                    Get<TextBox>(String.IsNullOrWhiteSpace(newOriginal) &&
-                        !String.IsNullOrWhiteSpace(oldOriginal) ? "NewPath" : "OldPath").Focus();
-                }));
         }
 
         void Layout(Size size)
@@ -64,6 +56,7 @@ namespace GtnhMigrator
             Label("AppSubtitle").FontSize = small ? 12 : 13;
             var body = Get<Grid>("WorkBody");
             body.Margin = small ? new Thickness(16, 10, 16, 10) : new Thickness(24, 18, 24, 16);
+            Get<StackPanel>("SettingsBody").Margin = body.Margin;
             body.RowDefinitions[1].Height = new GridLength(small ? 10 : 16);
             var card = Get<Border>("SummaryCard");
             card.Height = small ? 72 : 120;

@@ -20,7 +20,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.3.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator
@@ -57,7 +57,7 @@ namespace GtnhMigrator
         CancellationTokenSource previewStop;
         bool downloadMissing = true;
         Plan preview;
-        string backupId, oldOriginal = "", newOriginal = "";
+        string backupId;
 
         T Get<T>(string name) where T : FrameworkElement { return (T)View.FindName(name); }
         Button Button(string name) { return Get<Button>(name); }
@@ -100,10 +100,7 @@ namespace GtnhMigrator
             Button("MoveMode").Click += (s, e) => Navigate(false);
             Button("UndoMode").Click += (s, e) => Navigate(true);
             Button("Swap").Click += (s, e) => {
-                if (source.Text == target.Text && oldOriginal == newOriginal) return;
-                string original = oldOriginal;
-                oldOriginal = newOriginal;
-                newOriginal = original;
+                if (source.Text == target.Text) return;
                 string previous = source.Text;
                 source.Text = target.Text;
                 target.Text = previous;
@@ -157,13 +154,13 @@ namespace GtnhMigrator
             box.KeyDown += (s, e) => {
                 if (e.Key == Key.Enter) { e.Handled = true; CheckFolder(box); }
             };
-            ConnectDrop(box, CheckFolder);
+            ConnectDrop(box);
             Button(box.Name + "Browse").Click += (s, e) => Browse(box);
             Button(box.Name + "Picker").Click += (s, e) => FindPrism(box);
             Hint(box);
         }
 
-        static void ConnectDrop(TextBox box, Action<TextBox> check = null)
+        void ConnectDrop(TextBox box)
         {
             box.PreviewDragOver += (s, e) => {
                 e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
@@ -174,7 +171,7 @@ namespace GtnhMigrator
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
                 if (files == null || files.Length != 1) return;
                 box.Text = files[0];
-                if (check != null) check(box);
+                CheckFolder(box);
             };
         }
 
@@ -483,15 +480,6 @@ namespace GtnhMigrator
 
         void ConnectSettings()
         {
-            // Keep both sections in reach on short displays, without shrinking text or controls.
-            Get<ScrollViewer>("SettingsPage").SizeChanged += (s, e) => {
-                bool compact = e.NewSize.Height < 540;
-                Get<StackPanel>("SettingsBody").Margin = compact ? new Thickness(24, 10, 24, 10) : new Thickness(24, 19, 24, 18);
-                Get<DockPanel>("SettingsTitle").Margin = new Thickness(1, 0, 0, compact ? 7 : 15);
-                Get<Border>("OriginalHeader").Height = Get<Border>("LibraryHeader").Height = compact ? 43 : 55;
-                Get<StackPanel>("OriginalFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 18, 23, 21);
-                Get<DockPanel>("LibraryFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 17, 23, 19);
-            };
             Button("SettingsMode").Click += (s, e) => ToggleSettings();
             var downloads = Get<CheckBox>("DownloadMissing");
             downloads.Checked += (s, e) => {
@@ -507,39 +495,12 @@ namespace GtnhMigrator
                     Navigate(rollback);
                 }
             };
-            Button("Auto").Click += (s, e) => {
-                if (Get<TextBox>("OldPath").Text.Length == 0 && Get<TextBox>("NewPath").Text.Length == 0) return;
-                Get<TextBox>("OldPath").Clear();
-                Get<TextBox>("NewPath").Clear();
-                ShowToast("已恢复自动查找原包");
-            };
-            foreach (var side in new[] { "Old", "New" })
-            {
-                var input = Get<TextBox>(side + "Path");
-                Button(side + "Zip").Click += (s, e) => {
-                    var picker = new Microsoft.Win32.OpenFileDialog {
-                        Title = "选择未修改的 GTNH 客户端原包", Filter = "客户端压缩包 (*.zip)|*.zip", CheckFileExists = true
-                    };
-                    if (picker.ShowDialog(View) == true) input.Text = picker.FileName;
-                };
-                Button(side + "Folder").Click += (s, e) => {
-                    try
-                    {
-                        string dir = FolderPicker.Select(View, "选择独立的原版客户端目录", input.Text);
-                        if (dir != null) input.Text = dir;
-                    }
-                    catch (Exception ex) { MessageBox.Show(View, ex.Message, "目录选择失败"); }
-                };
-                ConnectDrop(input);
-            }
         }
 
         void ToggleSettings()
         {
             if (busy) return;
             if (settingsOpen) { Navigate(rollback); return; }
-            Get<TextBox>("OldPath").Text = oldOriginal;
-            Get<TextBox>("NewPath").Text = newOriginal;
             Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
             ShowSettings(true);
             Get<ScrollViewer>("SettingsPage").ScrollToTop();
@@ -561,12 +522,8 @@ namespace GtnhMigrator
             if (busy) return;
             if (settingsOpen)
             {
-                string older = Get<TextBox>("OldPath").Text.Trim();
-                string newer = Get<TextBox>("NewPath").Text.Trim();
                 bool download = Get<CheckBox>("DownloadMissing").IsChecked == true;
-                bool changed = older != oldOriginal || newer != newOriginal || download != downloadMissing;
-                oldOriginal = older;
-                newOriginal = newer;
+                bool changed = download != downloadMissing;
                 downloadMissing = download;
                 ShowSettings(false);
                 // Only the migration plan depends on the original configurations.
@@ -598,7 +555,7 @@ namespace GtnhMigrator
                         if (to == null) { ResetPlan(); return; }
                         var report = Reporter();
                         var options = new PreviewOptions {
-                            OldOriginal = oldOriginal, NewOriginal = newOriginal, DownloadMissing = downloadMissing,
+                            DownloadMissing = downloadMissing,
                             IncludeWorlds = Get<CheckBox>("IncludeWorlds").IsChecked == true, Token = stop.Token
                         };
                         var plan = await Task.Run(() => rollback ?
@@ -707,7 +664,7 @@ namespace GtnhMigrator
                 {
                     summary = "config";
                     locations = rollback ? "还原被合并的配置文件" :
-                        plan == null ? "点击顶部齿轮，在设置中指定原包或更改下载选项。" :
+                        plan == null ? "仅在配置库或缓存提供两个版本的配置时比对。" :
                         (plan.SettingsSources ?? plan.SettingsStatus);
                 }
                 return new {
@@ -715,7 +672,7 @@ namespace GtnhMigrator
                     RowBackground = uncheckedSettings ? "#FFF8EF" : "Transparent",
                     Corners = new CornerRadius(0, 0, uncheckedSettings ? 11 : 0, uncheckedSettings ? 11 : 0),
                     WarningVisibility = uncheckedSettings ? Visibility.Visible : Visibility.Collapsed,
-                    Warning = uncheckedSettings ? "已跳过，" + (plan.SettingsWarning ?? "原包不可用") : "",
+                    Warning = uncheckedSettings ? "已跳过，" + (plan.SettingsWarning ?? "配置库暂不可用") : "",
                     Badge = files != null && files.Any(f => f.Action == "Replace") ? "#FFF0D8" : "Transparent",
                     Locations = locations, Summary = summary,
                     Divider = new Thickness(0, 0, 0, i == Scope.All.Length - 1 ? 0 : 1),

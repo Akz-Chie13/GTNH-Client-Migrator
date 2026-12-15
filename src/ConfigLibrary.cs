@@ -63,7 +63,7 @@ namespace GtnhMigrator
                 using (var response = client.GetAsync(uri, token).GetAwaiter().GetResult())
                 {
                     if (response.StatusCode == HttpStatusCode.NotFound)
-                        throw new InvalidDataException("配置库尚未提供所需文件，请选择本地原包。");
+                        throw new InvalidDataException("配置库尚未提供所需文件。");
                     if (response.StatusCode != HttpStatusCode.OK)
                         throw new InvalidDataException("配置库请求失败（HTTP " + (int)response.StatusCode + "）。");
                     return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
@@ -83,11 +83,11 @@ namespace GtnhMigrator
                     throw new InvalidDataException("配置库返回的文件大小异常。");
                 return data;
             }
-            catch (HttpRequestException ex) { throw new IOException("配置库连接失败，请检查网络或选择本地原包。", ex); }
+            catch (HttpRequestException ex) { throw new IOException("无法连接配置库。", ex); }
             catch (TaskCanceledException ex)
             {
                 token.ThrowIfCancellationRequested();
-                throw new IOException("配置库请求超时，请稍后重试或选择本地原包。", ex);
+                throw new IOException("配置库请求超时。", ex);
             }
         }
 
@@ -178,13 +178,15 @@ namespace GtnhMigrator
             finally { File.Delete(temp); }
         }
 
-        public void Resolve(Plan plan, ref string older, ref string newer, bool allowNetwork, Action<string> report)
+        public void Resolve(Plan plan, out string older, out string newer, bool allowNetwork, Action<string> report)
         {
             string from = plan.Source.Version, to = plan.Target.Version;
-            var versions = new[] { older == null ? from : null, newer == null ? to : null }
-                .Where(v => v != null).Distinct().ToArray();
+            var versions = new[] { from, to }.Distinct().ToArray();
             if (versions.Any(v => !Stable.IsMatch(v)))
-                throw new InvalidDataException("此版本需手动选择原包。");
+            {
+                plan.SettingsWarning = "配置库暂不支持此版本";
+                throw new InvalidDataException(plan.SettingsWarning);
+            }
             var found = new Dictionary<string, string>();
             foreach (string version in versions)
             {
@@ -196,20 +198,26 @@ namespace GtnhMigrator
             if (allowNetwork && missing.Length > 0)
             {
                 report("配置库 · 正在查询版本索引");
+                plan.SettingsWarning = "配置库暂不可用";
                 plan.LibraryStatus = "未能读取配置库索引";
                 var catalog = Index(plan.PreviewToken);
                 plan.LibraryStatus = "配置库索引可用";
                 foreach (string version in missing)
                     if (!catalog.ContainsKey(version))
-                        throw new InvalidDataException("配置库未收录 GTNH " + version + "，请手动选择原包。");
+                    {
+                        plan.SettingsWarning = "配置库未收录 GTNH " + version;
+                        throw new InvalidDataException(plan.SettingsWarning);
+                    }
                 foreach (string version in missing)
                 {
+                    plan.SettingsWarning = "未能获取 " + version + " 配置";
                     report("配置库 · 正在下载并校验 GTNH " + version + " 原版设置");
                     found.Add(version, Acquire(catalog[version], plan));
                 }
+                plan.SettingsWarning = null;
             }
-            if (older == null) found.TryGetValue(from, out older);
-            if (newer == null) found.TryGetValue(to, out newer);
+            found.TryGetValue(from, out older);
+            found.TryGetValue(to, out newer);
         }
     }
 }

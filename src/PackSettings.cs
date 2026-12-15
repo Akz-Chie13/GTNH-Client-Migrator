@@ -93,36 +93,22 @@ namespace GtnhMigrator
             return entry;
         }
 
-        public static void Preview(Plan plan, string older, string newer, Action<string> report,
-            bool downloadMissing, ConfigLibrary library)
+        public static void Preview(Plan plan, Action<string> report, bool downloadMissing, ConfigLibrary library)
         {
-            report("正在查找客户端原版配置");
+            report("正在检查配置库缓存");
             var entries = new List<Change>();
             try
             {
-                if (String.IsNullOrWhiteSpace(older)) older = OriginalConfig.Find(plan.Source, plan);
-                if (String.IsNullOrWhiteSpace(newer)) newer = OriginalConfig.Find(plan.Target, plan);
-                if (plan.Source.Version == plan.Target.Version)
-                {
-                    older = older ?? newer;
-                    newer = newer ?? older;
-                }
+                string older, newer;
+                library.Resolve(plan, out older, out newer, downloadMissing, report);
                 if (older == null || newer == null)
                 {
-                    string missingVersion = older == null && newer == null ? "新旧版本" :
-                        older == null ? plan.Source.Version : plan.Target.Version;
-                    plan.SettingsWarning = "缺少 " + missingVersion + " 原包";
-                    library.Resolve(plan, ref older, ref newer, downloadMissing, report);
-                }
-                if (older == null || newer == null)
-                {
-                    string missing = older == null && newer == null ? "新旧版本" :
-                        older == null ? plan.Source.Version : plan.Target.Version;
-                    plan.SettingsWarning = "缺少 " + missing + " 原包";
-                    plan.SettingsStatus = "未找到 " + missing + " 原包，已跳过设置";
+                    plan.SettingsWarning = older == null && newer == null && plan.Source.Version != plan.Target.Version
+                        ? "未缓存对应版本的配置"
+                        : "未缓存 " + (older == null ? plan.Source.Version : plan.Target.Version) + " 配置";
+                    plan.SettingsStatus = "已跳过整合包设置 · " + plan.SettingsWarning;
                     return;
                 }
-                plan.SettingsWarning = null;
                 using (var oldPack = OriginalConfig.Open(older, plan.Source.Version, plan))
                 using (var newPack = OriginalConfig.Open(newer, plan.Target.Version, plan))
                 {
@@ -136,15 +122,16 @@ namespace GtnhMigrator
                 plan.Files.AddRange(entries);
                 plan.SettingsStatus = "已比对原版，合并 " + entries.Count(x => x.Writes) +
                     " 个，跳过 " + entries.Count(x => x.Action == "Skip") + " 个";
-                plan.SettingsSources = "来源原包  " + older + "\n目标原包  " + newer;
+                plan.SettingsSources = "配置库 · GTNH " + plan.Source.Version + " → " + plan.Target.Version +
+                    "\n" + plan.SettingsStatus;
             }
             catch (Exception ex)
             {
                 if (!(ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException ||
                       ex is ArgumentException || ex is NotSupportedException)) throw;
                 plan.PreviewToken.ThrowIfCancellationRequested();
-                if (plan.SettingsWarning == null) plan.SettingsWarning = "原包或配置无效";
-                plan.SettingsStatus = "已跳过设置 · " + ex.Message.Split('\n')[0];
+                if (plan.SettingsWarning == null) plan.SettingsWarning = "无法读取对应的配置";
+                plan.SettingsStatus = "已跳过整合包设置 · " + ex.Message.Split('\n')[0].TrimEnd('。');
             }
         }
     }

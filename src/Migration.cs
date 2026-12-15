@@ -116,7 +116,6 @@ namespace GtnhMigrator
 
     internal sealed class PreviewOptions
     {
-        public string OldOriginal, NewOriginal;
         public bool IncludeWorlds = true, DownloadMissing;
         public ConfigLibrary Library;
         public CancellationToken Token = CancellationToken.None;
@@ -213,12 +212,14 @@ namespace GtnhMigrator
             }
         }
 
+        // Preserve the call shape for older PowerShell clients. The two legacy
+        // arguments are ignored, even when they point to existing files.
         public static Plan Preview(GameInstance source, GameInstance target, Action<string> report,
-            string oldOriginal = null, string newOriginal = null, bool downloadMissing = false,
+            string legacySource = null, string legacyTarget = null, bool downloadMissing = false,
             ConfigLibrary library = null)
         {
             return PreviewWithOptions(source, target, report, new PreviewOptions {
-                OldOriginal = oldOriginal, NewOriginal = newOriginal, DownloadMissing = downloadMissing, Library = library
+                DownloadMissing = downloadMissing, Library = library
             });
         }
 
@@ -249,8 +250,7 @@ namespace GtnhMigrator
                     }
                 if (plan.IncludeWorlds) WorldMaps.Preview(plan, report, token);
                 token.ThrowIfCancellationRequested();
-                PackSettings.Preview(plan, options.OldOriginal, options.NewOriginal, report,
-                    options.DownloadMissing, options.Library ?? new ConfigLibrary());
+                PackSettings.Preview(plan, report, options.DownloadMissing, options.Library ?? new ConfigLibrary());
                 token.ThrowIfCancellationRequested();
                 Storage.Measure(plan);
                 return plan;

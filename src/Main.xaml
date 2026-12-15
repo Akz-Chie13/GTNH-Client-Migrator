@@ -374,7 +374,7 @@
       <StackPanel x:Name="Navigation" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,25,0">
         <Button x:Name="SettingsMode" Tag="Inactive" Width="46" Height="46" Padding="0" Margin="0,0,12,0"
                 BorderBrush="#42707A" BorderThickness="1"
-                ToolTip="设置 · 原版配置和下载选项" AutomationProperties.Name="设置">
+                ToolTip="设置 · 配置库" AutomationProperties.Name="设置">
           <Button.Style>
             <Style TargetType="Button" BasedOn="{StaticResource Mode}">
               <Style.Triggers>
@@ -546,13 +546,6 @@
                                  Background="#FFF8EF" Visibility="{Binding WarningVisibility}" ToolTip="{Binding Locations}">
                         <Path Style="{StaticResource LineIcon}" Stroke="#B86613" StrokeThickness="1.5" Margin="6,0,7,0"
                               Data="M9,1 L17,15 H1 Z M9,6 V9 M9,12 V12.3"/>
-                        <Button x:Name="ChooseOriginal" DockPanel.Dock="Right" Style="{StaticResource Link}" Tag="ChooseOriginal"
-                                Margin="11,0,0,0" FontWeight="SemiBold" AutomationProperties.Name="前往设置选择原包">
-                          <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="选择原包"/>
-                            <Path Style="{StaticResource LineIcon}" Margin="6,0,0,0" Data="M1,1 L5,5 1,9"/>
-                          </StackPanel>
-                        </Button>
                         <TextBlock x:Name="SkipReason" Text="{Binding Warning}" Foreground="#A55409" FontSize="13"
                                    TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
                       </DockPanel>
@@ -575,36 +568,6 @@
         </DockPanel>
         <Border Style="{StaticResource Card}">
           <StackPanel>
-            <Border x:Name="OriginalHeader" Style="{StaticResource SectionBar}">
-              <DockPanel>
-                <Button x:Name="Auto" DockPanel.Dock="Right" Height="31" Padding="12,0" FontSize="13"
-                        Background="#EDF8F5" BorderBrush="#C4E3DC" Foreground="{StaticResource Teal}"
-                        Content="恢复自动查找" ToolTip="清空两个原包路径，保留配置库下载选项"/>
-                <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}"
-                      Data="M1,4 L8,4 10,7 20,7 20,18 1,18 Z M1,9 H20"/>
-                <TextBlock Text="原版配置" Style="{StaticResource SectionHeading}"/>
-              </DockPanel>
-            </Border>
-            <StackPanel x:Name="OriginalFields" Margin="23,18,23,21">
-              <TextBlock Foreground="{StaticResource Hint}" FontSize="13" TextWrapping="Wrap"
-                         Text="用于比对新旧版本的整合包设置。可以选择或拖入未修改的客户端 ZIP、原版游戏目录或其中的 config 文件夹。"/>
-              <DockPanel Margin="0,19,0,14">
-                <TextBlock Text="来源原包" Style="{StaticResource FieldLabel}" Margin="0,0,16,0"/>
-                <Button x:Name="OldFolder" Content="原版目录" DockPanel.Dock="Right" Margin="9,0,0,0"/>
-                <Button x:Name="OldZip" Content="选择 ZIP" DockPanel.Dock="Right" Margin="9,0,0,0"/>
-                <TextBox x:Name="OldPath" Tag="留空自动查找旧版原包" AutomationProperties.Name="来源原包路径"/>
-              </DockPanel>
-              <DockPanel>
-                <TextBlock Text="目标原包" Style="{StaticResource FieldLabel}" Margin="0,0,16,0"/>
-                <Button x:Name="NewFolder" Content="原版目录" DockPanel.Dock="Right" Margin="9,0,0,0"/>
-                <Button x:Name="NewZip" Content="选择 ZIP" DockPanel.Dock="Right" Margin="9,0,0,0"/>
-                <TextBox x:Name="NewPath" Tag="留空自动查找新版原包" AutomationProperties.Name="目标原包路径"/>
-              </DockPanel>
-            </StackPanel>
-          </StackPanel>
-        </Border>
-        <Border Style="{StaticResource Card}" Margin="0,16,0,0">
-          <StackPanel>
             <Border x:Name="LibraryHeader" Style="{StaticResource SectionBar}">
               <DockPanel>
                 <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}"
@@ -613,7 +576,7 @@
                 <Border Background="#EDF2F4" Padding="9,3" Margin="12,0,0,0" CornerRadius="5"
                         HorizontalAlignment="Left" VerticalAlignment="Center">
                   <TextBlock x:Name="LibraryStatus" Text="线上配置库尚未发布" Style="{StaticResource Small}"
-                             ToolTip="发布前可手动选择原包，也可使用本地已有的配置包和缓存。"/>
+                             ToolTip="缺少对应版本的配置时，仅跳过整合包设置。"/>
                 </Border>
               </DockPanel>
             </Border>
@@ -625,10 +588,10 @@
                 <TextBlock Margin="0,6,0,0" Foreground="{StaticResource Hint}" TextWrapping="Wrap" FontSize="13" LineHeight="20">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                      <Setter Property="Text" Value="优先使用本地原包和缓存。线上可用时，只下载缺少版本的配置包。找不到原包时，仅跳过整合包设置。"/>
+                      <Setter Property="Text" Value="预览时优先使用已校验的缓存，只从配置库下载缺少的版本。配置不全时，仅跳过整合包设置。"/>
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding IsChecked, ElementName=DownloadMissing}" Value="False">
-                          <Setter Property="Text" Value="仅使用本地原包和缓存。缺少原版配置时会跳过整合包设置，存档和其他个人数据仍可迁移。"/>
+                          <Setter Property="Text" Value="仅使用已校验的配置库缓存。缺少对应版本时跳过整合包设置，存档和其他个人数据照常迁移。"/>
                         </DataTrigger>
                       </Style.Triggers>
                     </Style>

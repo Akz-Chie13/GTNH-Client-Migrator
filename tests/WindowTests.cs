@@ -147,8 +147,8 @@ namespace GtnhMigrator
             var download = (CheckBox)view.FindName("DownloadMissing");
             Render(view, "settings", 1004, 766);
             Check(toast.Visibility == Visibility.Collapsed, "first settings visit is silent");
-            if (((Button)view.FindName("Auto")).IsEnabled) Click(view, "Auto");
-            Check(toast.Visibility == Visibility.Collapsed, "automatic lookup is silent when both paths are already empty");
+            Check(new[] { "Auto", "OldPath", "NewPath", "OldZip", "NewZip", "OldFolder", "NewFolder", "OriginalHeader", "OriginalFields" }
+                .All(name => view.FindName(name) == null), "no local archive, directory or automatic discovery controls");
             Check(download.IsChecked == true, "download missing configurations enabled by default");
             // Keep previews offline. Freeze only this notification for deterministic screenshots.
             download.IsChecked = false;
@@ -161,11 +161,9 @@ namespace GtnhMigrator
             CheckToast(view, download, "narrow settings");
             Check(gear.TranslatePoint(new Point(gear.ActualWidth, 0), group).X <= -10,
                 "independent gear stays clear of the switch on a narrow window");
-            Check(new[] { "OldZip", "OldFolder", "NewZip", "NewFolder" }.All(name => view.FindName(name) is Button),
-                "both original archives and directories can be selected on the settings page");
-            var oldPath = (TextBox)view.FindName("OldPath");
-            var newPath = (TextBox)view.FindName("NewPath");
             var page = (ScrollViewer)view.FindName("SettingsPage");
+            Check(!Descendants<TextBox>(page).Any() && Descendants<CheckBox>(page).Single() == download &&
+                !Descendants<TextBlock>(page).Any(t => t.Text.Contains("原包")), "only the library toggle remains in settings");
             Check(page.ScrollableHeight < 1 && download.ActualHeight > 0 &&
                 download.TranslatePoint(new Point(0, download.ActualHeight), page).Y <= page.ActualHeight,
                 "download toggle fits the narrow settings viewport without scrolling");
@@ -179,8 +177,6 @@ namespace GtnhMigrator
             Check(toast.Visibility == Visibility.Collapsed, "saving the download choice without a preview does not repeat feedback");
             Click(view, "SettingsMode");
             Check(toast.Visibility == Visibility.Collapsed && download.IsChecked == false, "settings reopens silently with downloads disabled");
-            oldPath.Text = "old.zip";
-            newPath.Text = "new.zip";
             Click(view, "SettingsMode");
             CheckPage(view, "MoveMode");
             source.Text = from.Root;
@@ -189,12 +185,8 @@ namespace GtnhMigrator
             Check(source.Text == to.Game && target.Text == from.Root && toast.Visibility == Visibility.Visible &&
                 message.Text.StartsWith("已交换"), "swapping distinct paths confirms the exchange");
             Click(view, "SettingsMode");
-            Check(oldPath.Text == "new.zip" && newPath.Text == "old.zip" && toast.Visibility == Visibility.Collapsed,
-                "settings shows swapped original paths without carrying over the notification");
-            Click(view, "Auto");
-            Check(oldPath.Text == "" && newPath.Text == "" && download.IsChecked == false &&
-                toast.Visibility == Visibility.Visible && message.Text.Contains("自动查找"),
-                "automatic lookup confirms clearing both paths and keeps downloads disabled");
+            Check(download.IsChecked == false && toast.Visibility == Visibility.Collapsed,
+                "swapping instances keeps the download choice and clears the notification");
             Click(view, "MoveMode");
             CheckPage(view, "MoveMode");
             Check(toast.Visibility == Visibility.Collapsed && workStatus.Visibility == Visibility.Collapsed,
@@ -242,12 +234,6 @@ namespace GtnhMigrator
             Check(label.Text == "预览迁移" && workStatus.Visibility == Visibility.Collapsed, "path edit clears the old preview result");
             ui.ShowPreview(Migration.Preview(from, to, Quiet, downloadMissing: false));
             Click(view, "SettingsMode");
-            oldPath.Text = "old.zip";
-            Click(view, "MoveMode");
-            Check(label.Text == "预览迁移" && toast.Visibility == Visibility.Visible && message.Text.Contains("重新预览"),
-                "editing an original configuration path prompts a new migration preview");
-            ui.ShowPreview(Migration.Preview(from, to, Quiet, downloadMissing: false));
-            Click(view, "SettingsMode");
             download.IsChecked = true;
             Click(view, "SettingsMode");
             Check(label.Text == "预览迁移" && toast.Visibility == Visibility.Visible && message.Text.Contains("重新预览"),
@@ -265,10 +251,10 @@ namespace GtnhMigrator
             ui.ShowPreview(undo);
             string rollbackTitle = status.Text;
             Click(view, "SettingsMode");
-            Click(view, "Auto");
+            download.IsChecked = false;
             Click(view, "SettingsMode");
             CheckPage(view, "UndoMode");
-            Check(oldPath.Text == "" && label.Text == "开始回滚" && workStatus.Visibility == Visibility.Visible &&
+            Check(download.IsChecked == false && label.Text == "开始回滚" && workStatus.Visibility == Visibility.Visible &&
                 toast.Visibility == Visibility.Collapsed && status.Text == rollbackTitle, "settings edits preserve the rollback preview");
             Click(view, "MoveMode");
             Check(source.Visibility == Visibility.Visible && Grid.GetRow(target) == 2 && label.Text == "预览迁移" &&

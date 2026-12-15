@@ -69,14 +69,14 @@ namespace GtnhMigrator
 
         static void TestSettings()
         {
-            var a = Make("Settings-A", "3.1", false, false);
-            var b = Make("Settings-B", "3.2", false, false);
-            var oldPack = Make("Original-A", "3.1", true, false);
-            var newPack = Make("Original-B", "3.2", true, false);
+            var a = Make("Settings-A", "3.1.0", false, false);
+            var b = Make("Settings-B", "3.2.0", false, false);
+            var oldPack = Make("Original-A", a.Version, true, false);
+            var newPack = Make("Original-B", b.Version, true, false);
             Action<string, string, string, string, string> fixture = (file, oldBase, newBase, oldValue, newValue) => {
                 string path = @"config\" + file;
-                if (oldBase != null) Put(oldPack.Game, path, oldBase);
-                if (newBase != null) Put(newPack.Game, path, newBase);
+                if (oldBase != null && PackSettings.IsSetting(path)) Put(oldPack.Game, path, oldBase);
+                if (newBase != null && PackSettings.IsSetting(path)) Put(newPack.Game, path, newBase);
                 Put(a.Game, path, oldValue);
                 Put(b.Game, path, newValue);
             };
@@ -100,21 +100,34 @@ namespace GtnhMigrator
             fixture("user.json", "{\"a\":{\"x\":[1,true]},\"version\":1}", "{\"version\":2,\"a\":{\"x\":[2,true]}}",
                 "{\"version\":5,\"a\":{\"x\":[1,false]}}", "{\"version\":2,\"a\":{\"x\":[2,true]}}");
             fixture("shape.json", "{\"x\":1}", "{\"x\":{}}", "{\"x\":3}", "{\"x\":{}}");
+            const string first = "{\"id\":\"A\",\"enabled\":true}";
+            const string second = "{\"id\":\"B\",\"enabled\":true}";
+            string reordered = "[" + second + "," + first + "]";
+            string edited = first.Replace("true", "false");
+            fixture("rules.json", "[" + first + "," + second + "]", reordered, "[" + edited + "," + second + "]", reordered);
             fixture("conflict.cfg", "I:x=1", "I:x=2", "I:x=3", "I:x=4");
             fixture("default.cfg", "B:x=false", "B:x=true", "B:x=false", "B:x=true");
             fixture(@"txloader\assets\test.json", "{\"x\":1}", "{\"x\":1}", "{\"x\":2}", "{\"x\":1}");
             fixture("injectedDependencies.json", "{\"x\":1}", "{\"x\":1}", "{\"x\":2}", "{\"x\":1}");
             Put(a.Game, @"config\malicious.jar", "mod");
             Put(a.Game, @"saves\World\level.dat", "test");
-            string archive = Path.Combine(root, "original.zip");
-            ZipFile.CreateFromDirectory(oldPack.Root, archive);
-            string newFolder = Path.Combine(newPack.Game, "config");
-            var missing = Migration.Preview(a, b, Quiet, archive, Path.Combine(root, "missing.zip"));
-            Check(missing.Count == 1 && missing.SettingsSources == null && missing.Files.All(x => x.Category == Worlds.Label), "missing original skips only pack settings");
-            Check(Migration.Preview(a, b, Quiet, archive, archive).SettingsSources == null, "wrong original version rejected");
-            Check(Migration.Preview(a, b, Quiet, a.Game, newFolder).SettingsSources == null, "live game folder not accepted as original");
-            var plan = Migration.Preview(a, b, Quiet, archive, newFolder);
-            Check(plan.Replaces == 7 && plan.Adds == 1 && plan.Skipped == 9, "ZIP + clean directory, structural checks and conflicts");
+            string cache = Directory.CreateDirectory(Path.Combine(root, "Settings-Cache")).FullName;
+            var library = new ConfigLibrary(cache, (url, cap) => { throw new Exception("Unexpected request"); });
+            Func<Plan> preview = () => Migration.Preview(a, b, Quiet, library: library);
+            Action<GameInstance> savePack = pack => {
+                string archive = Path.Combine(cache, "fixture.zip");
+                ZipFile.CreateFromDirectory(pack.Game, archive);
+                File.Move(archive, Path.Combine(cache, pack.Version + "-" + Digest(File.ReadAllBytes(archive)) + ".zip"));
+            };
+            Check(Migration.Preview(a, b, Quiet, oldPack.Game, newPack.Game, false, library).SettingsSources == null,
+                "legacy source and target directories cannot enable settings migration");
+            savePack(oldPack);
+            var missing = preview();
+            Check(missing.Count == 1 && missing.SettingsSources == null && missing.SettingsWarning.Contains(b.Version) &&
+                missing.Files.All(x => x.Category == Worlds.Label), "a missing target version skips only settings");
+            savePack(newPack);
+            var plan = preview();
+            Check(plan.Replaces == 8 && plan.Adds == 1 && plan.Skipped == 9, "library-only structural checks and conflicts");
             Check(!plan.Files.Any(f => f.Path.Contains("DreamCore") || f.Path.Contains("injected") || f.Path.Contains("txloader") ||
                 f.Path.EndsWith(".jar")), "version markers, dependencies and pack assets protected");
             string cfg = Path.Combine(b.Game, @"config\GregTech\Client.cfg");
@@ -126,6 +139,8 @@ namespace GtnhMigrator
             Blocked(() => Migration.Apply(plan, Quiet), "target config changed after comparison");
             File.WriteAllText(cfg, targetText, Encoding.UTF8);
             string id = Path.GetFileName(Migration.Apply(plan, Quiet));
+            Check(File.ReadAllText(Path.Combine(b.Game, @"config\rules.json")) == "[" + second + "," + edited + "]",
+                "verified library configuration applies edits to the matching id after an array reorder");
             Check(File.ReadAllText(Path.Combine(b.Game, @"config\header.cfg")) == "~CONFIG_VERSION: 2\nB:x=false",
                 "preserve target Forge config version header");
             Check(File.ReadAllText(Path.Combine(b.Game, @"config\NEI\client.cfg")).Contains("enabled=true"), "NEI-style nested sections with empty maps");
@@ -139,10 +154,11 @@ namespace GtnhMigrator
             Check(File.ReadAllText(Path.Combine(b.Game, @"config\user.json")) == "{\"version\":2,\"a\":{\"x\":[2,false]}}", "nested JSON, array and version preservation");
             Check(File.ReadAllText(Path.Combine(b.Game, @"config\add.cfg")) == "I:x=1\nI:y=2" &&
                 File.ReadAllText(Path.Combine(b.Game, @"config\conflict.cfg")) == "I:x=4" &&
-                GameInstance.Open(b.Game).Version == "3.2", "incompatible and conflicting files skipped");
-            Check(Migration.Preview(a, b, Quiet, archive, newFolder).Count == 0, "idempotent configuration merge");
+                GameInstance.Open(b.Game).Version == b.Version, "incompatible and conflicting files skipped");
+            Check(preview().Count == 0, "idempotent configuration merge");
+            Directory.Move(cache, cache + "-offline");
             Migration.Apply(Migration.PreviewRollback(b, id, Quiet), Quiet);
-            Check(File.ReadAllText(cfg) == targetText && !Directory.Exists(Path.Combine(b.Game, @"saves\World")), "mixed configuration and world rollback");
+            Check(File.ReadAllText(cfg) == targetText && !Directory.Exists(Path.Combine(b.Game, @"saves\World")), "mixed rollback works even after cache removal");
         }
     }
 }
