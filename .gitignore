@@ -1,0 +1,6 @@
+/build/
+/dist/
+/originals/
+*.user
+.vs/
+__pycache__/
