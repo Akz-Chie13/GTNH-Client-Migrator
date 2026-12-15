@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test)
+param([switch]$Test, [switch]$Versioned)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -23,6 +23,11 @@ try {
     )
     $source = @((Get-ChildItem -LiteralPath src -Filter '*.cs').FullName)
     $app = 'dist\GTNH-Client-Migrator.exe'
+    if ($Versioned) {
+        $manifest = [xml](Get-Content -Raw -LiteralPath .\src\app.manifest)
+        $version = [version]$manifest.assembly.assemblyIdentity.version
+        $app = "dist\GTNH-Client-Migrator-$($version.ToString(3)).exe"
+    }
     & "$framework\csc.exe" @common /target:winexe "/out:$app" @source
     if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
     if ($Test) {

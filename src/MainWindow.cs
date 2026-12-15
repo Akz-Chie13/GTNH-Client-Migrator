@@ -18,7 +18,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.2.1.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator
@@ -48,10 +48,10 @@ namespace GtnhMigrator
         readonly TextBox source, target;
         readonly TextBlock backupInfo, backupText, status, note;
         readonly Button primary, recheck, details;
-        bool rollback, busy;
+        bool rollback, busy, settingsOpen;
         bool downloadMissing = true;
         Plan preview;
-        string backupId, oldOriginal, newOriginal;
+        string backupId, oldOriginal = "", newOriginal = "";
 
         T Get<T>(string name) where T : FrameworkElement { return (T)View.FindName(name); }
         Button Button(string name) { return Get<Button>(name); }
@@ -82,8 +82,9 @@ namespace GtnhMigrator
 
             Connect(source);
             Connect(target);
-            Button("MoveMode").Click += (s, e) => { if (rollback) SetMode(false); };
-            Button("UndoMode").Click += (s, e) => { if (!rollback) SetMode(true); };
+            ConnectSettings();
+            Button("MoveMode").Click += (s, e) => Navigate(false);
+            Button("UndoMode").Click += (s, e) => Navigate(true);
             Button("Swap").Click += (s, e) => {
                 string original = oldOriginal;
                 oldOriginal = newOriginal;
@@ -93,7 +94,6 @@ namespace GtnhMigrator
                 target.Text = previous;
                 ResetPlan();
             };
-            Button("Originals").Click += (s, e) => ChooseOriginals();
             Button("BackupPicker").Click += (s, e) => PickBackup();
             Button("Refresh").Click += (s, e) => PickBackup();
             primary.Click += (s, e) => {
@@ -136,6 +136,14 @@ namespace GtnhMigrator
             box.KeyDown += (s, e) => {
                 if (e.Key == Key.Enter) { e.Handled = true; CheckFolder(box); }
             };
+            ConnectDrop(box, CheckFolder);
+            Button(box.Name + "Browse").Click += (s, e) => Browse(box);
+            Button(box.Name + "Picker").Click += (s, e) => FindPrism(box);
+            Hint(box);
+        }
+
+        static void ConnectDrop(TextBox box, Action<TextBox> check = null)
+        {
             box.PreviewDragOver += (s, e) => {
                 e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
                 e.Handled = true;
@@ -143,11 +151,10 @@ namespace GtnhMigrator
             box.PreviewDrop += (s, e) => {
                 e.Handled = true;
                 var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-                if (files != null && files.Length == 1) { box.Text = files[0]; CheckFolder(box); }
+                if (files == null || files.Length != 1) return;
+                box.Text = files[0];
+                if (check != null) check(box);
             };
-            Button(box.Name + "Browse").Click += (s, e) => Browse(box);
-            Button(box.Name + "Picker").Click += (s, e) => FindPrism(box);
-            Hint(box);
         }
 
         void Hint(TextBox box)
@@ -194,7 +201,6 @@ namespace GtnhMigrator
             Label("AddTitle").Text = undo ? "撤销新增" : "新增";
             Label("ReplaceTitle").Text = undo ? "还原" : "覆盖";
             Label("SameTitle").Text = undo ? "无需还原" : "不变";
-            Button("Originals").Visibility = undo ? Visibility.Collapsed : Visibility.Visible;
             if (String.IsNullOrWhiteSpace(target.Text)) Hint(target);
             ResetBackup();
             ResetPlan();
@@ -243,9 +249,8 @@ namespace GtnhMigrator
         void SetBusy(bool active)
         {
             busy = active;
-            Button("Originals").IsEnabled = !active;
             Get<Grid>("Inputs").IsEnabled = !active;
-            Get<StackPanel>("Modes").IsEnabled = !active;
+            Get<StackPanel>("Navigation").IsEnabled = !active;
             recheck.IsEnabled = details.IsEnabled = !active;
             Get<ProgressBar>("Progress").Visibility = active ? Visibility.Visible : Visibility.Collapsed;
             UpdateButtons();
@@ -391,56 +396,89 @@ namespace GtnhMigrator
             });
         }
 
-        internal FrameworkElement OriginalPane()
+        void ConnectSettings()
         {
-            var pane = (FrameworkElement)((DataTemplate)View.Resources["OriginalsPane"]).LoadContent();
-            ((CheckBox)pane.FindName("DownloadMissing")).IsChecked = downloadMissing;
+            // Keep both sections in reach on short displays, without shrinking text or controls.
+            Get<ScrollViewer>("SettingsPage").SizeChanged += (s, e) => {
+                bool compact = e.NewSize.Height < 465;
+                Get<StackPanel>("SettingsBody").Margin = compact ? new Thickness(24, 10, 24, 10) : new Thickness(24, 19, 24, 18);
+                Label("SettingsTitle").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                Get<Border>("OriginalHeader").Height = Get<Border>("LibraryHeader").Height = compact ? 43 : 55;
+                Get<StackPanel>("OriginalFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 18, 23, 21);
+                Get<DockPanel>("LibraryFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 17, 23, 19);
+            };
+            Button("SettingsMode").Click += (s, e) => {
+                if (busy) return;
+                if (settingsOpen) { Navigate(rollback); return; }
+                Get<TextBox>("OldPath").Text = oldOriginal;
+                Get<TextBox>("NewPath").Text = newOriginal;
+                Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
+                Label("BackText").Text = rollback ? "返回备份回滚" : "返回数据迁移";
+                ShowSettings(true);
+                Get<ScrollViewer>("SettingsPage").ScrollToTop();
+            };
+            Button("SettingsBack").Click += (s, e) => Navigate(rollback);
+            View.PreviewKeyDown += (s, e) => {
+                if (settingsOpen && e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    Navigate(rollback);
+                }
+            };
+            Button("Auto").Click += (s, e) => {
+                Get<TextBox>("OldPath").Clear();
+                Get<TextBox>("NewPath").Clear();
+            };
             foreach (var side in new[] { "Old", "New" })
             {
-                var input = (TextBox)pane.FindName(side + "Path");
-                input.Text = side == "Old" ? oldOriginal : newOriginal;
-                ((Button)pane.FindName(side + "Zip")).Click += (s, e) => {
+                var input = Get<TextBox>(side + "Path");
+                Button(side + "Zip").Click += (s, e) => {
                     var picker = new Microsoft.Win32.OpenFileDialog {
                         Title = "选择未修改的 GTNH 客户端原包", Filter = "客户端压缩包 (*.zip)|*.zip", CheckFileExists = true
                     };
-                    if (picker.ShowDialog(Window.GetWindow(pane)) == true) input.Text = picker.FileName;
+                    if (picker.ShowDialog(View) == true) input.Text = picker.FileName;
                 };
-                ((Button)pane.FindName(side + "Folder")).Click += (s, e) => {
+                Button(side + "Folder").Click += (s, e) => {
                     try
                     {
-                        string dir = FolderPicker.Select(Window.GetWindow(pane), "选择独立的原版客户端目录", input.Text);
+                        string dir = FolderPicker.Select(View, "选择独立的原版客户端目录", input.Text);
                         if (dir != null) input.Text = dir;
                     }
-                    catch (Exception ex) { MessageBox.Show(Window.GetWindow(pane), ex.Message, "目录选择失败"); }
+                    catch (Exception ex) { MessageBox.Show(View, ex.Message, "目录选择失败"); }
                 };
+                ConnectDrop(input);
             }
-            ((Button)pane.FindName("Auto")).Click += (s, e) => {
-                ((TextBox)pane.FindName("OldPath")).Clear();
-                ((TextBox)pane.FindName("NewPath")).Clear();
-            };
-            return pane;
         }
 
-        void ChooseOriginals()
+        void ShowSettings(bool open)
         {
-            var pane = OriginalPane();
-            var dialog = new Window {
-                Title = "选择原版配置", Icon = View.Icon, Owner = View, ShowInTaskbar = false,
-                Width = 740, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize,
-                FontFamily = View.FontFamily, FontSize = 14, Content = pane,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner
-            };
-            ((Button)pane.FindName("Accept")).Click += (s, e) => dialog.DialogResult = true;
-            dialog.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) dialog.Close(); };
-            if (dialog.ShowDialog() == true) ApplyOriginals(pane);
+            settingsOpen = open;
+            Get<ScrollViewer>("SettingsPage").Visibility = Get<Border>("SettingsFooter").Visibility =
+                open ? Visibility.Visible : Visibility.Collapsed;
+            Get<ScrollViewer>("WorkPage").Visibility = Get<Border>("WorkFooter").Visibility =
+                open ? Visibility.Collapsed : Visibility.Visible;
+            Button("SettingsMode").Tag = open ? "Active" : "Inactive";
+            Button(rollback ? "UndoMode" : "MoveMode").Tag = open ? "Inactive" : "Active";
         }
 
-        internal void ApplyOriginals(FrameworkElement pane)
+        void Navigate(bool undo)
         {
-            oldOriginal = ((TextBox)pane.FindName("OldPath")).Text.Trim();
-            newOriginal = ((TextBox)pane.FindName("NewPath")).Text.Trim();
-            downloadMissing = ((CheckBox)pane.FindName("DownloadMissing")).IsChecked == true;
-            ResetPlan();
+            if (busy) return;
+            if (settingsOpen)
+            {
+                string older = Get<TextBox>("OldPath").Text.Trim();
+                string newer = Get<TextBox>("NewPath").Text.Trim();
+                bool download = Get<CheckBox>("DownloadMissing").IsChecked == true;
+                bool changed = older != oldOriginal || newer != newOriginal || download != downloadMissing;
+                oldOriginal = older;
+                newOriginal = newer;
+                downloadMissing = download;
+                ShowSettings(false);
+                // Only the migration plan depends on the original configurations.
+                if (changed && !rollback && !undo) ResetPlan();
+                Button(undo ? "UndoMode" : "MoveMode").Focus();
+            }
+            if (rollback != undo) SetMode(undo);
         }
 
         void Preview()
@@ -533,7 +571,7 @@ namespace GtnhMigrator
                 {
                     summary = "config";
                     locations = rollback ? "还原被合并的配置文件" :
-                        plan == null ? "点击「选择原包」指定配置来源或更改按需下载选项。" :
+                        plan == null ? "点击顶部齿轮，在设置中指定原包或更改下载选项。" :
                         (plan.SettingsSources ?? plan.SettingsStatus);
                 }
                 return new {
