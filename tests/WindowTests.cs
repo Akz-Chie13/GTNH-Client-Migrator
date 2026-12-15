@@ -17,10 +17,15 @@ namespace GtnhMigrator
         static void Render(Window view, string fileName, int width, int height)
         {
             var body = (FrameworkElement)view.Content;
-            body.Measure(new Size(width, height));
-            body.Arrange(new Rect(0, 0, width, height));
-            body.UpdateLayout();
-            Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
+            // Without an HwndSource, a binding or SizeChanged handler can invalidate
+            // the detached root after the first arrange. Simulate the next layout pass.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => {}));
+                body.Measure(new Size(width, height));
+                body.Arrange(new Rect(0, 0, width, height));
+                body.UpdateLayout();
+            }
             var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
             var output = new DrawingVisual();
             using (var dc = output.RenderOpen()) dc.DrawRectangle(view.Background, null, new Rect(0, 0, width, height));
@@ -268,6 +273,7 @@ namespace GtnhMigrator
             Click(view, "MoveMode");
             Check(source.Visibility == Visibility.Visible && Grid.GetRow(target) == 2 && label.Text == "预览迁移" &&
                 toast.Visibility == Visibility.Collapsed, "returning to migration is silent");
+            TestPreviewWindow(ui, from, to);
         }
     }
 }

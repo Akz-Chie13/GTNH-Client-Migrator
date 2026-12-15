@@ -216,12 +216,66 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Foreground" Value="{StaticResource Teal}"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="Padding" Value="6,0"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <DataTemplate x:Key="InstanceSummary">
+      <Grid VerticalAlignment="Center">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <TextBlock Text="{Binding Caption}" Style="{StaticResource Small}" FontSize="13" Margin="0,0,10,0"/>
+        <Border x:Name="VersionPill" Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Background="#ECF1F4" Padding="7,2" CornerRadius="4" MaxWidth="135">
+          <TextBlock x:Name="VersionLabel" Text="{Binding Version}" Foreground="#33515E" FontSize="12"
+                     FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Version}"/>
+        </Border>
+        <TextBlock x:Name="InstanceName" Grid.Row="1" Grid.ColumnSpan="3" Text="{Binding Name}" ToolTip="{Binding Name}"
+                   FontWeight="SemiBold" FontSize="20" Margin="0,3,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="InstancePath" Grid.Row="2" Grid.ColumnSpan="3" Margin="0,4,6,0" Style="{StaticResource Small}"
+                   FontSize="13" Text="{Binding ShortPath}" ToolTip="{Binding FullPath}"/>
+        <Button Grid.Column="3" Grid.RowSpan="3" Style="{StaticResource Link}" Tag="{Binding Edit}"
+                Height="36" Padding="7,0" ToolTip="{Binding EditHint}" AutomationProperties.Name="{Binding EditHint}">
+          <StackPanel Orientation="Horizontal">
+            <Path Style="{StaticResource LineIcon}" StrokeThickness="1.4" Data="M1,15 L2,11 12,1 15,4 5,14 Z M10,3 L13,6 M9,15 H16"/>
+            <TextBlock x:Name="EditText" Text="更改" Margin="6,0,0,0"/>
+          </StackPanel>
+        </Button>
+      </Grid>
+      <DataTemplate.Triggers>
+        <DataTrigger Binding="{Binding Edit}" Value="Target">
+          <Setter TargetName="VersionPill" Property="Background" Value="#DEF5EF"/>
+          <Setter TargetName="VersionLabel" Property="Foreground" Value="#00695D"/>
+        </DataTrigger>
+        <DataTrigger Binding="{Binding Compact}" Value="True">
+          <Setter TargetName="VersionPill" Property="Grid.Column" Value="2"/>
+          <Setter TargetName="VersionPill" Property="MaxWidth" Value="114"/>
+          <Setter TargetName="InstanceName" Property="Grid.Row" Value="0"/>
+          <Setter TargetName="InstanceName" Property="Grid.Column" Value="1"/>
+          <Setter TargetName="InstanceName" Property="Grid.ColumnSpan" Value="1"/>
+          <Setter TargetName="InstanceName" Property="Margin" Value="0,0,6,0"/>
+          <Setter TargetName="InstanceName" Property="FontSize" Value="15"/>
+          <Setter TargetName="InstancePath" Property="FontSize" Value="12"/>
+          <Setter TargetName="EditText" Property="Visibility" Value="Collapsed"/>
+        </DataTrigger>
+      </DataTemplate.Triggers>
+    </DataTemplate>
     <DataTemplate x:Key="FilesPane">
       <Grid Background="#F3F6F8">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel Margin="19,16">
+          <CheckBox x:Name="ReplacementsOnly" Content="只看覆盖项" DockPanel.Dock="Right"
+                    VerticalContentAlignment="Center" VerticalAlignment="Center" Margin="16,0,0,0"/>
           <CheckBox x:Name="ChangesOnly" Content="只看有变化的文件" DockPanel.Dock="Right"
                     VerticalContentAlignment="Center" VerticalAlignment="Center" Margin="18,0,0,0"/>
           <TextBox x:Name="Search" Style="{StaticResource {x:Type TextBox}}" Tag="搜索文件名、路径或处理说明" AllowDrop="False"/>
@@ -255,14 +309,14 @@
         </DataGrid>
         <DockPanel Grid.Row="2" Margin="19,11">
           <TextBlock x:Name="FileCount" FontWeight="SemiBold" Foreground="{StaticResource Teal}"/>
-          <TextBlock Style="{StaticResource Small}" Text="筛选只影响显示范围。选中行后按 Ctrl+C 可复制。" HorizontalAlignment="Right"/>
+          <TextBlock Style="{StaticResource Small}" Text="筛选仅改变显示，不影响执行范围。选中行后按 Ctrl+C 可复制。" HorizontalAlignment="Right"/>
         </DockPanel>
       </Grid>
     </DataTemplate>
   </Window.Resources>
-  <Grid>
+  <Grid x:Name="Shell">
     <Grid.RowDefinitions>
-      <RowDefinition Height="94"/>
+      <RowDefinition Height="82"/>
       <RowDefinition/>
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
@@ -275,7 +329,7 @@
           <GradientStop Color="#113440" Offset="1"/>
         </LinearGradientBrush>
       </Grid.Background>
-      <Grid Margin="305,0,328,0" ClipToBounds="True" IsHitTestVisible="False">
+      <Grid x:Name="Scenery" Margin="305,0,328,0" ClipToBounds="True" IsHitTestVisible="False">
         <Grid.OpacityMask>
           <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
             <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".12" Color="Black"/>
@@ -284,7 +338,7 @@
         </Grid.OpacityMask>
         <Grid ClipToBounds="True">
         <Canvas HorizontalAlignment="Center" VerticalAlignment="Center">
-         <Viewbox Canvas.Left="-211" Canvas.Top="-47" Width="423" Height="94">
+         <Viewbox x:Name="Landscape" Canvas.Left="-184" Canvas.Top="-41" Width="369" Height="82">
         <Canvas Width="450" Height="100" RenderOptions.EdgeMode="Aliased">
           <Canvas.OpacityMask>
             <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
@@ -310,11 +364,11 @@
         </Canvas>
         </Grid>
       </Grid>
-      <StackPanel Orientation="Horizontal" Margin="27,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left">
+      <StackPanel x:Name="Brand" Orientation="Horizontal" Margin="27,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left">
         <Image x:Name="Logo" Width="49" Height="49" RenderOptions.BitmapScalingMode="HighQuality"/>
         <StackPanel Margin="15,0,0,0" VerticalAlignment="Center">
-          <TextBlock Text="GTNH 客户端迁移" FontSize="24" Foreground="White" FontWeight="Bold"/>
-          <TextBlock Text="跨目录迁移存档、设置与个人数据" Margin="1,4,0,0" FontSize="13" Foreground="#BEDEDE"/>
+          <TextBlock x:Name="AppTitle" Text="GTNH 客户端迁移" FontSize="24" Foreground="White" FontWeight="Bold"/>
+          <TextBlock x:Name="AppSubtitle" Text="跨目录迁移存档、设置与个人数据" Margin="1,4,0,0" FontSize="13" Foreground="#BEDEDE"/>
         </StackPanel>
       </StackPanel>
       <StackPanel x:Name="Navigation" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,25,0">
@@ -357,9 +411,20 @@
     </Grid>
 
     <ScrollViewer x:Name="WorkPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <Grid Margin="24,19,24,18">
+      <Grid x:Name="WorkBody" Margin="24,18,24,16">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="16"/><RowDefinition/></Grid.RowDefinitions>
-        <Border Style="{StaticResource Card}" Padding="19,17,19,14">
+        <Border x:Name="SummaryCard" Style="{StaticResource Card}" Padding="20,0,14,0" Height="120" Visibility="Collapsed">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <ContentControl x:Name="FromSummary" ContentTemplate="{StaticResource InstanceSummary}" Focusable="False"/>
+            <Border x:Name="Direction" Grid.Column="1" Background="#E5F6F3" Width="40" Height="40" Margin="22,0,28,0" CornerRadius="20">
+              <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}" StrokeThickness="1.9"
+                    HorizontalAlignment="Center" Data="M1,7 H16 M10,1 L16,7 10,13"/>
+            </Border>
+            <ContentControl x:Name="ToSummary" Grid.Column="2" ContentTemplate="{StaticResource InstanceSummary}" Focusable="False"/>
+          </Grid>
+        </Border>
+        <Border x:Name="InputCard" Style="{StaticResource Card}" Padding="19,17,19,14">
           <Grid x:Name="Inputs">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="28"/><ColumnDefinition Width="Auto"/><ColumnDefinition/>
@@ -395,16 +460,43 @@
             <TextBlock x:Name="BackupInfo" Grid.Row="3" Grid.Column="2" Grid.ColumnSpan="3" VerticalAlignment="Top" Visibility="Collapsed" Style="{StaticResource Info}"/>
           </Grid>
         </Border>
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0,0,0,4">
-          <Grid>
-            <Grid.RowDefinitions><RowDefinition Height="47"/><RowDefinition/></Grid.RowDefinitions>
-            <Border CornerRadius="11,11,0,0" Background="#F9FBFC" BorderBrush="#E0E8EB" BorderThickness="0,0,0,1">
-              <Grid Margin="23,0,16,0">
+        <Border Grid.Row="2" Style="{StaticResource Card}">
+          <Grid x:Name="PreviewTable">
+            <Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition/></Grid.RowDefinitions>
+            <Border CornerRadius="11,11,0,0" Background="#F7FAFB" BorderBrush="#E0E8EB" BorderThickness="0,0,0,1">
+              <Grid x:Name="TableHeading" Margin="21,0,16,0">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="3*"/><ColumnDefinition Width="3.4*"/>
                   <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="TableTitle" Text="迁移内容" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock x:Name="TableTitle" Text="迁移内容" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <CheckBox x:Name="IncludeWorlds" Content="迁移单人世界" IsChecked="True" Margin="15,0,0,0" FontSize="13"
+                            Foreground="{StaticResource Teal}" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                            Cursor="Hand" ToolTip="包含单人存档和对应的 JourneyMap 地图与路标。更改后会重新预览。">
+                    <CheckBox.Template>
+                      <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" Background="Transparent" Height="28">
+                          <Border x:Name="Box" Width="15" Height="15" CornerRadius="4" BorderThickness="1"
+                                  Background="White" BorderBrush="#91A9B3" VerticalAlignment="Center" Margin="0,0,6,0">
+                            <Path x:Name="Check" Visibility="Hidden" Data="M1,5 L4,8 10,2" Stroke="White" StrokeThickness="1.8"
+                                  StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                          </Border>
+                          <ContentPresenter VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Box" Property="Background" Value="{StaticResource Teal}"/>
+                            <Setter TargetName="Box" Property="BorderBrush" Value="{StaticResource Teal}"/>
+                            <Setter TargetName="Check" Property="Visibility" Value="Visible"/>
+                          </Trigger>
+                          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="Opacity" Value=".78"/></Trigger>
+                          <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </CheckBox.Template>
+                  </CheckBox>
+                </StackPanel>
                 <TextBlock Grid.Column="1" Text="文件或目录" Style="{StaticResource Col}" HorizontalAlignment="Left"/>
                 <TextBlock x:Name="AddTitle" Grid.Column="2" Text="新增" Style="{StaticResource Col}"/>
                 <TextBlock x:Name="ReplaceTitle" Grid.Column="3" Text="覆盖" Style="{StaticResource Col}"/>
@@ -412,14 +504,15 @@
                 <TextBlock Grid.Column="5" Text="跳过" Style="{StaticResource Col}"/>
               </Grid>
             </Border>
-            <ItemsControl Grid.Row="1" x:Name="Rows" MinHeight="296">
+            <ItemsControl Grid.Row="1" x:Name="Rows" MinHeight="224">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate><UniformGrid Columns="1"/></ItemsPanelTemplate>
               </ItemsControl.ItemsPanel>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Border Margin="23,0,16,0" BorderBrush="#EDF1F3" BorderThickness="{Binding Divider}" MinHeight="37">
-                    <Grid>
+                  <Border BorderBrush="#E8EEF2" BorderThickness="{Binding Divider}" MinHeight="28"
+                          Background="{Binding RowBackground}" CornerRadius="{Binding Corners}">
+                    <Grid Margin="{Binding Margin, ElementName=TableHeading, FallbackValue='21,0,16,0'}">
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="3*"/><ColumnDefinition Width="3.4*"/>
                         <ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/>
@@ -439,13 +532,30 @@
                           <Setter Property="Foreground" Value="{StaticResource Teal}"/>
                         </Style></TextBlock.Style>
                       </TextBlock>
-                      <TextBlock Grid.Column="3" Text="{Binding Replace}">
+                      <Border x:Name="ReplaceBadge" Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              MinWidth="28" CornerRadius="5" Background="{Binding Badge}" Padding="4,1">
+                        <TextBlock x:Name="ReplaceCount" Text="{Binding Replace}">
                         <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource Count}">
                           <Setter Property="Foreground" Value="#AA5808"/>
                         </Style></TextBlock.Style>
-                      </TextBlock>
+                        </TextBlock>
+                      </Border>
                       <TextBlock Grid.Column="4" Text="{Binding Same}" Style="{StaticResource Count}"/>
                       <TextBlock Grid.Column="5" Text="{Binding Skip}" Style="{StaticResource Count}"/>
+                      <DockPanel Grid.Column="1" Grid.ColumnSpan="5" Margin="64,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                 Background="#FFF8EF" Visibility="{Binding WarningVisibility}" ToolTip="{Binding Locations}">
+                        <Path Style="{StaticResource LineIcon}" Stroke="#B86613" StrokeThickness="1.5" Margin="6,0,7,0"
+                              Data="M9,1 L17,15 H1 Z M9,6 V9 M9,12 V12.3"/>
+                        <Button x:Name="ChooseOriginal" DockPanel.Dock="Right" Style="{StaticResource Link}" Tag="ChooseOriginal"
+                                Margin="11,0,0,0" FontWeight="SemiBold" AutomationProperties.Name="前往设置选择原包">
+                          <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="选择原包"/>
+                            <Path Style="{StaticResource LineIcon}" Margin="6,0,0,0" Data="M1,1 L5,5 1,9"/>
+                          </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="SkipReason" Text="{Binding Warning}" Foreground="#A55409" FontSize="13"
+                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                      </DockPanel>
                     </Grid>
                   </Border>
                 </DataTemplate>
@@ -459,7 +569,10 @@
     <ScrollViewer x:Name="SettingsPage" Grid.Row="1" Visibility="Collapsed"
                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="SettingsBody" Margin="24,19,24,18">
-        <TextBlock x:Name="SettingsTitle" Text="设置" FontSize="23" FontWeight="SemiBold" Margin="1,0,0,15"/>
+        <DockPanel x:Name="SettingsTitle" Margin="1,0,0,15">
+          <TextBlock Text="设置" FontSize="23" FontWeight="SemiBold"/>
+          <TextBlock x:Name="AppVersion" Style="{StaticResource Small}" Margin="12,4,0,0"/>
+        </DockPanel>
         <Border Style="{StaticResource Card}">
           <StackPanel>
             <Border x:Name="OriginalHeader" Style="{StaticResource SectionBar}">
@@ -497,6 +610,11 @@
                 <Path Style="{StaticResource LineIcon}" Stroke="{StaticResource Teal}"
                       Data="M6,15 H5 A4.5,4.5 0 0 1 5,6 A6,6 0 0 1 16.8,6.5 A4.3,4.3 0 0 1 16.8,15 H16 M11,9 V20 M7.5,16.5 L11,20 14.5,16.5"/>
                 <TextBlock Text="配置库" Style="{StaticResource SectionHeading}"/>
+                <Border Background="#EDF2F4" Padding="9,3" Margin="12,0,0,0" CornerRadius="5"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <TextBlock x:Name="LibraryStatus" Text="线上配置库尚未发布" Style="{StaticResource Small}"
+                             ToolTip="发布前可手动选择原包，也可使用本地已有的配置包和缓存。"/>
+                </Border>
               </DockPanel>
             </Border>
             <DockPanel x:Name="LibraryFields" Margin="23,17,23,19">
@@ -507,7 +625,7 @@
                 <TextBlock Margin="0,6,0,0" Foreground="{StaticResource Hint}" TextWrapping="Wrap" FontSize="13" LineHeight="20">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
-                      <Setter Property="Text" Value="预览时先查找本地原包和缓存。缺少配置时，只从 GitHub 下载对应版本的配置包并缓存到本机。"/>
+                      <Setter Property="Text" Value="优先使用本地原包和缓存。线上可用时，只下载缺少版本的配置包。找不到原包时，仅跳过整合包设置。"/>
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding IsChecked, ElementName=DownloadMissing}" Value="False">
                           <Setter Property="Text" Value="仅使用本地原包和缓存。缺少原版配置时会跳过整合包设置，存档和其他个人数据仍可迁移。"/>
@@ -522,7 +640,7 @@
         </Border>
       </StackPanel>
     </ScrollViewer>
-    <Border x:Name="WorkFooter" Grid.Row="2" BorderThickness="0,1,0,0" Padding="25,16">
+    <Border x:Name="WorkFooter" Grid.Row="2" BorderThickness="0,1,0,0" Padding="24,11">
       <Border.Style>
         <Style TargetType="Border">
           <Style.Triggers>
@@ -535,9 +653,16 @@
       </Border.Style>
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-        <StackPanel Orientation="Horizontal" Grid.Column="1" Margin="15,0,0,0">
-          <Button x:Name="Details" Content="文件明细" Visibility="Collapsed" Margin="0,0,10,0" Height="42"/>
-          <Button x:Name="Recheck" Content="重新预览" Visibility="Collapsed" Margin="0,0,10,0" Height="42"/>
+        <StackPanel Orientation="Horizontal" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
+          <Button x:Name="CancelPreview" Content="取消预览" ToolTip="取消预览 (Esc)" Visibility="Collapsed" Margin="0,0,10,0" Height="42"/>
+          <Button x:Name="Recheck" Style="{StaticResource Link}" Foreground="#466270" FontSize="14"
+                  Visibility="Collapsed" Margin="0,0,12,0" Height="40">
+            <StackPanel Orientation="Horizontal">
+              <Path Style="{StaticResource LineIcon}" Data="M15,1 V6 H10 M15,6 A6.6,6.6 0 1 0 14,12"/>
+              <TextBlock Text="重新预览" Margin="7,0,0,0"/>
+            </StackPanel>
+          </Button>
+          <Button x:Name="Details" Content="文件明细" Visibility="Collapsed" Margin="0,0,12,0" Height="40"/>
           <Button x:Name="Primary" Style="{StaticResource Action}">
             <StackPanel Orientation="Horizontal">
               <TextBlock x:Name="PrimaryText" Text="预览迁移" Margin="0,0,13,0" VerticalAlignment="Center"/>
@@ -547,13 +672,23 @@
         </StackPanel>
         <DockPanel x:Name="WorkStatus" Visibility="Collapsed" VerticalAlignment="Center">
           <Path Data="M10,1 L18,4 V10 Q18,16 10,20 Q2,16 2,10 V4 Z M6,10 L9,13 14,7"
-                Stroke="{StaticResource Teal}" StrokeThickness="1.7" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                x:Name="StatusIcon" Stroke="{StaticResource Teal}" StrokeThickness="1.7" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,11,0"/>
           <StackPanel VerticalAlignment="Center">
-            <TextBlock x:Name="Status" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-            <TextBlock x:Name="Note" Style="{StaticResource Info}" Margin="0,3,0,0"/>
+            <TextBlock x:Name="Status" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            <DockPanel LastChildFill="False">
+              <TextBlock x:Name="Note" Style="{StaticResource Info}" Margin="0,1,0,0"/>
+              <Button x:Name="ShowReplacements" Style="{StaticResource Link}" FontWeight="SemiBold" FontSize="12"
+                      Height="20" Margin="8,0,0,0" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="查看覆盖项"/>
+                  <Path Style="{StaticResource LineIcon}" Data="M1,1 L5,5 1,9" Margin="5,0,0,0"/>
+                </StackPanel>
+              </Button>
+            </DockPanel>
+            <TextBlock x:Name="StorageSummary" Style="{StaticResource Info}" Margin="0" Visibility="Collapsed"/>
           </StackPanel>
         </DockPanel>
-        <ProgressBar x:Name="Progress" Grid.ColumnSpan="2" VerticalAlignment="Top" Margin="-25,-16,-25,0" Height="3"
+        <ProgressBar x:Name="Progress" Grid.ColumnSpan="2" VerticalAlignment="Top" Margin="-24,-11,-24,0" Height="3"
                      Visibility="Collapsed" IsIndeterminate="True" BorderThickness="0" Background="#E7F5F1" Foreground="{StaticResource Teal}"/>
       </Grid>
     </Border>

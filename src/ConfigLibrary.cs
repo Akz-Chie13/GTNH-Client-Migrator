@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GtnhMigrator
@@ -41,7 +42,7 @@ namespace GtnhMigrator
 
         public ConfigLibrary() : this(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GTNH-Client-Migrator", "config-v1"), Download) { }
+            "GTNH-Client-Migrator", "config-v1"), null) { }
 
         internal ConfigLibrary(string cacheRoot, Func<Uri, int, byte[]> transport)
         {
@@ -49,16 +50,17 @@ namespace GtnhMigrator
             fetch = transport;
         }
 
-        static byte[] Download(Uri uri, int maxBytes)
+        static byte[] Download(Uri uri, int maxBytes, CancellationToken token)
         {
             using (var client = new HttpClient(new HttpClientHandler {
                 AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false
             }))
             {
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("GTNH-Client-Migrator/1.2");
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("GTNH-Client-Migrator/" +
+                    typeof(ConfigLibrary).Assembly.GetName().Version.ToString(3));
                 client.Timeout = TimeSpan.FromSeconds(15);
                 client.MaxResponseContentBufferSize = maxBytes;
-                using (var response = client.GetAsync(uri).GetAwaiter().GetResult())
+                using (var response = client.GetAsync(uri, token).GetAwaiter().GetResult())
                 {
                     if (response.StatusCode == HttpStatusCode.NotFound)
                         throw new InvalidDataException("配置库尚未提供所需文件，请选择本地原包。");
@@ -69,25 +71,32 @@ namespace GtnhMigrator
             }
         }
 
-        byte[] Request(string relative, int maxBytes)
+        byte[] Request(string relative, int maxBytes, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
-                byte[] data = fetch(new Uri(BaseUrl + relative), maxBytes);
+                var uri = new Uri(BaseUrl + relative);
+                byte[] data = fetch == null ? Download(uri, maxBytes, token) : fetch(uri, maxBytes);
+                token.ThrowIfCancellationRequested();
                 if (data == null || data.Length == 0 || data.Length > maxBytes)
                     throw new InvalidDataException("配置库返回的文件大小异常。");
                 return data;
             }
             catch (HttpRequestException ex) { throw new IOException("配置库连接失败，请检查网络或选择本地原包。", ex); }
-            catch (TaskCanceledException ex) { throw new IOException("配置库请求超时，请稍后重试或选择本地原包。", ex); }
+            catch (TaskCanceledException ex)
+            {
+                token.ThrowIfCancellationRequested();
+                throw new IOException("配置库请求超时，请稍后重试或选择本地原包。", ex);
+            }
         }
 
-        Dictionary<string, Release> Index()
+        Dictionary<string, Release> Index(CancellationToken token)
         {
             Catalog catalog;
             try
             {
-                using (var stream = new MemoryStream(Request("index.json", MaxIndex)))
+                using (var stream = new MemoryStream(Request("index.json", MaxIndex, token)))
                     catalog = (Catalog)new DataContractJsonSerializer(typeof(Catalog)).ReadObject(stream);
             }
             catch (SerializationException ex) { throw new InvalidDataException("配置库索引格式错误。", ex); }
@@ -96,6 +105,7 @@ namespace GtnhMigrator
             var releases = new Dictionary<string, Release>(StringComparer.Ordinal);
             foreach (var item in catalog.Versions)
             {
+                token.ThrowIfCancellationRequested();
                 if (item == null || !Stable.IsMatch(item.Version ?? "") || !Digest.IsMatch(item.Sha ?? "") ||
                     item.Size <= 0 || item.Size > MaxArchive || releases.ContainsKey(item.Version))
                     throw new InvalidDataException("配置库索引包含无效或重复记录。");
@@ -108,8 +118,9 @@ namespace GtnhMigrator
         {
             try
             {
+                long length;
                 if (!Paths.IsFile(path) || new FileInfo(path).Length > MaxArchive ||
-                    !String.Equals(Migration.Hash(path), sha, StringComparison.OrdinalIgnoreCase)) return false;
+                    !String.Equals(Migration.Hash(path, plan.PreviewToken, out length), sha, StringComparison.OrdinalIgnoreCase)) return false;
                 OriginalConfig.ValidateLibraryZip(path, version, plan);
                 return true;
             }
@@ -125,6 +136,7 @@ namespace GtnhMigrator
             string prefix = version + "-";
             foreach (string file in Directory.EnumerateFiles(cache, prefix + "*.zip"))
             {
+                plan.PreviewToken.ThrowIfCancellationRequested();
                 string name = Path.GetFileNameWithoutExtension(file);
                 if (!name.StartsWith(prefix, StringComparison.Ordinal)) continue;
                 string hash = name.Substring(prefix.Length);
@@ -135,7 +147,7 @@ namespace GtnhMigrator
 
         string Acquire(Release item, Plan plan)
         {
-            byte[] bytes = Request("packs/" + item.Sha + ".zip", (int)item.Size);
+            byte[] bytes = Request("packs/" + item.Sha + ".zip", (int)item.Size, plan.PreviewToken);
             if (bytes.LongLength != item.Size) throw new InvalidDataException("配置包长度与索引不符。");
             using (var data = new MemoryStream(bytes))
                 if (!String.Equals(Migration.Hash(data), item.Sha, StringComparison.OrdinalIgnoreCase))
@@ -150,6 +162,7 @@ namespace GtnhMigrator
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
                     stream.Write(bytes, 0, bytes.Length);
                 OriginalConfig.ValidateLibraryZip(temp, item.Version, plan);
+                plan.PreviewToken.ThrowIfCancellationRequested();
                 try
                 {
                     if (Paths.IsFile(final)) File.Replace(temp, final, null, true);
@@ -175,6 +188,7 @@ namespace GtnhMigrator
             var found = new Dictionary<string, string>();
             foreach (string version in versions)
             {
+                plan.PreviewToken.ThrowIfCancellationRequested();
                 string file = Cached(version, plan);
                 if (file != null) found.Add(version, file);
             }
@@ -182,7 +196,9 @@ namespace GtnhMigrator
             if (allowNetwork && missing.Length > 0)
             {
                 report("配置库 · 正在查询版本索引");
-                var catalog = Index();
+                plan.LibraryStatus = "未能读取配置库索引";
+                var catalog = Index(plan.PreviewToken);
+                plan.LibraryStatus = "配置库索引可用";
                 foreach (string version in missing)
                     if (!catalog.ContainsKey(version))
                         throw new InvalidDataException("配置库未收录 GTNH " + version + "，请手动选择原包。");

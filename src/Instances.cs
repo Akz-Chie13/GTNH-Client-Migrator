@@ -91,7 +91,19 @@ namespace GtnhMigrator
         // For Prism, Root is the instance folder, even if the user chose .minecraft.
         // For other launchers the actual game folder owns the backup and the lock.
         public readonly string Root, Game, Version;
-        public string Name { get { return Path.GetFileName(Root); } }
+        public string Name
+        {
+            get
+            {
+                string name = Path.GetFileName(Root);
+                if (Paths.Compare.Equals(name, ".minecraft") || Paths.Compare.Equals(name, "minecraft"))
+                {
+                    string parent = Path.GetFileName(Path.GetDirectoryName(Root));
+                    if (!String.IsNullOrEmpty(parent)) return parent;
+                }
+                return name;
+            }
+        }
         public string BackupRoot { get { return Paths.Child(Root, ".gtnh-migration"); } }
 
         GameInstance(string root, string game, string version)
@@ -129,6 +141,15 @@ namespace GtnhMigrator
 
         public static GameInstance Open(string path)
         {
+            var instance = OpenForRollback(path);
+            instance.RequireClient();
+            return instance;
+        }
+
+        // Older releases allowed selecting a server. Its existing backups must
+        // remain recoverable, even though it can no longer receive migrations.
+        public static GameInstance OpenForRollback(string path)
+        {
             string root = Paths.DirectoryPath(path);
             var direct = Detect(root);
             if (direct != null) return direct;
@@ -140,9 +161,19 @@ namespace GtnhMigrator
             throw new IOException("未找到 GTNH 版本信息。请选择含有 config 的游戏目录。启用版本隔离时，请选择 versions 下对应的版本文件夹。\n" + root);
         }
 
-        public void Recheck()
+        public void RequireClient()
         {
-            var current = Open(Game);
+            bool properties = Paths.IsFile(Paths.Child(Game, "server.properties"));
+            bool eula = Paths.IsFile(Paths.Child(Game, "eula.txt"));
+            if (!properties && !eula) return;
+            if ((properties && eula) || Directory.EnumerateFiles(Game, "startserver*").Any(p =>
+                new[] { ".bat", ".cmd", ".sh", ".ps1" }.Contains(Path.GetExtension(p), Paths.Compare)))
+                throw new ServerDirectoryException(Game);
+        }
+
+        public void Recheck(bool rollback = false)
+        {
+            var current = rollback ? OpenForRollback(Game) : Open(Game);
             if (!Paths.Compare.Equals(Root, current.Root) || !Paths.Compare.Equals(Game, current.Game) || Version != current.Version)
                 throw new IOException("游戏目录或版本已变化，请重新预览。\n" + Game);
         }
@@ -155,6 +186,12 @@ namespace GtnhMigrator
             string versions = Path.Combine(Game, "versions");
             return Paths.Compare.Equals(versions, other.Root) || !Paths.Contains(versions, other.Root);
         }
+    }
+
+    internal sealed class ServerDirectoryException : IOException
+    {
+        public ServerDirectoryException(string path)
+            : base("检测到服务端目录，请重新选择 GTNH 客户端实例。旧备份可在「备份回滚」中恢复。\n" + path) { }
     }
 
     internal static class Discovery
@@ -228,12 +265,14 @@ namespace GtnhMigrator
         }
 
         // A manually chosen collection can also be a launcher's versions folder.
-        public static List<GameInstance> FindUnder(string input, bool prismOnly = false)
+        public static List<GameInstance> FindUnder(string input, bool prismOnly = false,
+            System.Threading.CancellationToken token = default(System.Threading.CancellationToken))
         {
             var result = new List<GameInstance>();
             string folder = Collection(Paths.DirectoryPath(input));
             foreach (var child in Children(folder).OrderBy(x => x, Paths.Compare))
             {
+                token.ThrowIfCancellationRequested();
                 if (prismOnly && !File.Exists(Path.Combine(child, "instance.cfg"))) continue;
                 try { result.Add(GameInstance.Open(child)); }
                 catch (IOException) { }

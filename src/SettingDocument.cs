@@ -15,6 +15,7 @@ namespace GtnhMigrator
         {
             public string Kind, Value;
             public int Start;
+            public Dictionary<string, Field> Children;
         }
 
         readonly Dictionary<string, Field> fields = new Dictionary<string, Field>(StringComparer.Ordinal);
@@ -53,11 +54,13 @@ namespace GtnhMigrator
             return parent + "/" + key.Replace("~", "~0").Replace("/", "~1");
         }
 
-        void Add(string key, string kind, int start = 0, string value = null)
+        Field Add(string key, string kind, int start = 0, string value = null)
         {
             if (fields.Count >= 50000 || fields.ContainsKey(key))
                 throw new InvalidDataException("键名重复或配置过于复杂");
-            fields.Add(key, new Field { Kind = kind, Start = start, Value = value });
+            var result = new Field { Kind = kind, Start = start, Value = value };
+            fields.Add(key, result);
+            return result;
         }
 
         static string Scalar(string value, string type)
@@ -185,18 +188,19 @@ namespace GtnhMigrator
             return match.Value;
         }
 
-        void ReadJson(string path, int depth)
+        Field ReadJson(string path, int depth)
         {
             if (depth > 60) throw new InvalidDataException(Invalid);
             bool obj = Take('{');
             if (obj || Take('['))
             {
-                Add(path, obj ? "object" : "array");
+                Field container = Add(path, obj ? "object" : "array");
+                container.Children = new Dictionary<string, Field>(StringComparer.Ordinal);
                 char close = obj ? '}' : ']';
                 if (Take(close))
                 {
                     if (!obj) fields[path].Kind = "array-0";
-                    return;
+                    return container;
                 }
                 int index = 0;
                 do
@@ -211,16 +215,105 @@ namespace GtnhMigrator
                         part = token.Substring(1, token.Length - 2);
                     }
                     else part = (index++).ToString();
-                    ReadJson(Key(path, part), depth + 1);
+                    container.Children.Add(part, ReadJson(Key(path, part), depth + 1));
                 } while (Take(','));
                 if (!Take(close)) throw new InvalidDataException(Invalid);
                 if (!obj) fields[path].Kind = "array-" + index;
-                return;
+                return container;
             }
             int start = pos;
             string scalar = Token();
             string kind = scalar == "null" ? "null" : scalar[0] == '"' ? "json-string" : Scalar(scalar, "");
-            Add(path, kind, start, scalar);
+            return Add(path, kind, start, scalar);
+        }
+
+        const string Changed = "新旧原版的键、层级或类型有变化";
+        const string Incompatible = "实例配置缺少原版键或类型不符";
+
+        // Only explicit identifiers are reliable across independently ordered
+        // arrays. Do not guess from a display name or a coincidentally unique value.
+        static Dictionary<string, Field> ByIdentity(Field array, string id)
+        {
+            var index = new Dictionary<string, Field>(StringComparer.Ordinal);
+            foreach (var item in array.Children.Values)
+            {
+                Field field;
+                if (item.Kind != "object" || !item.Children.TryGetValue(id, out field) ||
+                    (field.Kind != "json-string" && field.Kind != "int") || field.Value == "-0" ||
+                    field.Value.Contains("\\") || String.IsNullOrWhiteSpace(field.Value.Trim('"')) ||
+                    index.ContainsKey(field.Value)) return null;
+                index.Add(field.Value, item);
+            }
+            return index;
+        }
+
+        // Ambiguous arrays stay untouched. Still reject the entire file if even
+        // the two original versions disagree on the shape of that subtree.
+        static bool SameJsonShape(Field a, Field b)
+        {
+            if (a.Kind != b.Kind) return false;
+            if (a.Children == null) return true;
+            if (a.Children.Count != b.Children.Count) return false;
+            foreach (var child in a.Children)
+            {
+                Field match;
+                if (!b.Children.TryGetValue(child.Key, out match) || !SameJsonShape(child.Value, match)) return false;
+            }
+            return true;
+        }
+
+        static bool SameIdentities(Dictionary<string, Field>[] maps)
+        {
+            if (maps.Any(m => m == null)) return false;
+            return maps.Skip(1).All(m => m.Count == maps[0].Count && maps[0].Keys.All(m.ContainsKey));
+        }
+
+        static void MatchJson(string path, Field oldBase, Field newBase, Field from, Field to,
+            Action<string, Field, Field, Field, Field> compare, List<string> skipped)
+        {
+            if (oldBase.Kind != newBase.Kind) throw new InvalidDataException(Changed);
+            if (oldBase.Kind != from.Kind || oldBase.Kind != to.Kind) throw new InvalidDataException(Incompatible);
+            if (oldBase.Children == null)
+            {
+                compare(path, oldBase, newBase, from, to);
+                return;
+            }
+            if (oldBase.Children.Count != newBase.Children.Count) throw new InvalidDataException(Changed);
+            var versions = new[] { oldBase, newBase, from, to };
+            if (oldBase.Kind != "object" && versions.Any(v => v.Children.Values.Any(c => c.Kind == "object")))
+            {
+                Func<string, bool> has = name => versions.Any(v => v.Children.Values.Any(c =>
+                    c.Kind == "object" && c.Children.ContainsKey(name)));
+                string id = has("id") ? "id" : "uuid";
+                var maps = versions.Select(v => ByIdentity(v, id)).ToArray();
+                bool reliable = SameIdentities(maps);
+                // If both identifiers exist, they must agree on the very same objects.
+                if (reliable && id == "id" && has("uuid"))
+                {
+                    var uuids = versions.Select(v => ByIdentity(v, "uuid")).ToArray();
+                    reliable = SameIdentities(uuids) && maps[0].Keys.All(key =>
+                        maps.Skip(1).All(m => m[key].Children["uuid"].Value == maps[0][key].Children["uuid"].Value));
+                }
+                if (!reliable)
+                {
+                    if (!SameJsonShape(oldBase, newBase)) throw new InvalidDataException(Changed);
+                    // A bad array must not prevent unrelated compatible settings
+                    // from merging. Its original target text stays byte-for-byte intact.
+                    skipped.Add(path.Length == 0 ? "根数组" : path.TrimStart('/'));
+                    return;
+                }
+                foreach (var key in maps[0].Keys)
+                    MatchJson(Key(path, id + "=" + key), maps[0][key], maps[1][key], maps[2][key], maps[3][key], compare, skipped);
+                return;
+            }
+            foreach (var member in oldBase.Children)
+            {
+                Field updated, a, b;
+                if (!newBase.Children.TryGetValue(member.Key, out updated)) throw new InvalidDataException(Changed);
+                if (!from.Children.TryGetValue(member.Key, out a) || !to.Children.TryGetValue(member.Key, out b))
+                    throw new InvalidDataException(Incompatible);
+                MatchJson(Key(path, member.Key), member.Value, updated, a, b, compare, skipped);
+            }
         }
 
         bool SameStructure(SettingDocument other)
@@ -239,26 +332,36 @@ namespace GtnhMigrator
         {
             var oldBase = new SettingDocument(oldDefault, json);
             var newBase = new SettingDocument(newDefault, json);
-            if (!oldBase.SameStructure(newBase)) throw new InvalidDataException("新旧原版的键、层级或类型有变化");
+            if (!json && !oldBase.SameStructure(newBase)) throw new InvalidDataException(Changed);
             var from = new SettingDocument(source, json);
             var to = new SettingDocument(target, json);
             var edits = new List<KeyValuePair<Field, string>>();
             var names = new List<string>();
+            var skipped = new List<string>();
             int conflicts = 0;
-            foreach (var pair in oldBase.fields)
-            {
-                string key = pair.Key;
-                Field a, b;
-                if (!from.fields.TryGetValue(key, out a) || !to.fields.TryGetValue(key, out b) ||
-                    a.Kind != pair.Value.Kind || b.Kind != pair.Value.Kind)
-                    throw new InvalidDataException("实例配置缺少原版键或类型不符");
-                if (a.Value == null || Protected.IsMatch(key) ||
-                    a.Value == pair.Value.Value || a.Value == b.Value) continue;
-                if (b.Value != newBase.fields[key].Value) { conflicts++; continue; }
+            Action<string, Field, Field, Field, Field> compare = (key, original, updated, a, b) => {
+                if (a.Kind != original.Kind || b.Kind != original.Kind) throw new InvalidDataException(Incompatible);
+                if (a.Value == null || Protected.IsMatch(key) || a.Value == original.Value || a.Value == b.Value) return;
+                if (b.Value != updated.Value) { conflicts++; return; }
                 edits.Add(new KeyValuePair<Field, string>(b, a.Value));
                 if (names.Count < 12) names.Add(key.TrimStart('/').Replace("/", "."));
+            };
+            if (json) MatchJson("", oldBase.fields[""], newBase.fields[""], from.fields[""], to.fields[""], compare, skipped);
+            else foreach (var pair in oldBase.fields)
+            {
+                Field a, b;
+                if (!from.fields.TryGetValue(pair.Key, out a) || !to.fields.TryGetValue(pair.Key, out b))
+                    throw new InvalidDataException(Incompatible);
+                compare(pair.Key, pair.Value, newBase.fields[pair.Key], a, b);
             }
             note = edits.Count == 0 ? "没有需要迁移的原版设置项" : "合并 " + edits.Count + " 项个人设置";
+            if (skipped.Count > 0)
+            {
+                string reason = "跳过 " + skipped.Count + " 组对象数组，缺少唯一且一致的 id 或 uuid · " +
+                    String.Join("、", skipped.Take(3));
+                if (edits.Count == 0) throw new InvalidDataException(reason);
+                note += "，" + reason;
+            }
             if (conflicts > 0)
             {
                 string reason = "保留目标已修改的 " + conflicts + " 项";

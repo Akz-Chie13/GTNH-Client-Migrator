@@ -32,18 +32,19 @@ namespace GtnhMigrator
             return !parts.Skip(1).Take(parts.Length - 2).Any(Content.Contains);
         }
 
-        static IEnumerable<string> Candidates(string game, string folder)
+        static IEnumerable<string> Candidates(string game, string folder, System.Threading.CancellationToken token)
         {
             string path = Paths.Child(game, folder);
             if (!Paths.IsDirectory(path)) yield break;
             foreach (string file in Directory.EnumerateFileSystemEntries(path))
             {
+                token.ThrowIfCancellationRequested();
                 string name = Path.GetFileName(file);
                 if (Content.Contains(name)) continue;
                 string relative = Path.Combine(folder, name);
                 if (Paths.IsDirectory(file))
                 {
-                    foreach (string nested in Candidates(game, relative)) yield return nested;
+                    foreach (string nested in Candidates(game, relative, token)) yield return nested;
                 }
                 else if (IsSetting(relative)) yield return relative;
             }
@@ -80,6 +81,8 @@ namespace GtnhMigrator
                     entry.Before = Hash(to);
                     entry.After = Hash(entry.Merged);
                     entry.SourceHash = Hash(from);
+                    entry.IncomingBytes = entry.Merged.LongLength;
+                    entry.OriginalBytes = to.LongLength;
                     entry.Action = "Replace";
                 }
             }
@@ -105,19 +108,27 @@ namespace GtnhMigrator
                     newer = newer ?? older;
                 }
                 if (older == null || newer == null)
+                {
+                    string missingVersion = older == null && newer == null ? "新旧版本" :
+                        older == null ? plan.Source.Version : plan.Target.Version;
+                    plan.SettingsWarning = "缺少 " + missingVersion + " 原包";
                     library.Resolve(plan, ref older, ref newer, downloadMissing, report);
+                }
                 if (older == null || newer == null)
                 {
                     string missing = older == null && newer == null ? "新旧版本" :
                         older == null ? plan.Source.Version : plan.Target.Version;
+                    plan.SettingsWarning = "缺少 " + missing + " 原包";
                     plan.SettingsStatus = "未找到 " + missing + " 原包，已跳过设置";
                     return;
                 }
+                plan.SettingsWarning = null;
                 using (var oldPack = OriginalConfig.Open(older, plan.Source.Version, plan))
                 using (var newPack = OriginalConfig.Open(newer, plan.Target.Version, plan))
                 {
-                    foreach (var path in Candidates(plan.Source.Game, "config").OrderBy(x => x, Paths.Compare))
+                    foreach (var path in Candidates(plan.Source.Game, "config", plan.PreviewToken).OrderBy(x => x, Paths.Compare))
                     {
+                        plan.PreviewToken.ThrowIfCancellationRequested();
                         report("正在比对原版配置 · " + path);
                         entries.Add(Compare(plan, path, oldPack, newPack));
                     }
@@ -131,6 +142,8 @@ namespace GtnhMigrator
             {
                 if (!(ex is IOException || ex is InvalidDataException || ex is UnauthorizedAccessException ||
                       ex is ArgumentException || ex is NotSupportedException)) throw;
+                plan.PreviewToken.ThrowIfCancellationRequested();
+                if (plan.SettingsWarning == null) plan.SettingsWarning = "原包或配置无效";
                 plan.SettingsStatus = "已跳过设置 · " + ex.Message.Split('\n')[0];
             }
         }

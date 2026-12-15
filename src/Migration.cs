@@ -27,7 +27,7 @@ namespace GtnhMigrator
         public static readonly Scope[] All = {
             new Scope("游戏选项与按键", "options.txt|optionsnf.txt"),
             new Scope("服务器列表", "servers.dat"),
-            new Scope("JourneyMap 地图与路标", "", @"journeymap\config", @"journeymap\data", @"journeymap\icon"),
+            new Scope(WorldMaps.Label, "", @"journeymap\config", @"journeymap\data", @"journeymap\icon"),
             new Scope("VisualProspecting 矿脉", "", "visualprospecting"),
             new Scope("TCNodeTracker 神秘节点", "", "TCNodeTracker"),
             new Scope("NEI 全局数据", "", @"saves\NEI\global"),
@@ -57,30 +57,34 @@ namespace GtnhMigrator
             throw new IOException("备份包含迁移范围以外的路径。\n" + path);
         }
 
-        public static IEnumerable<string> Walk(string game, string folder)
+        public static IEnumerable<string> Walk(string game, string folder,
+            CancellationToken token = default(CancellationToken), bool skipSinglePlayerMaps = false)
         {
+            token.ThrowIfCancellationRequested();
             string path = Paths.Child(game, folder);
             if (!Paths.Attributes(path).HasValue) yield break;
             if (!Paths.IsDirectory(path)) throw new IOException("数据目录被同名文件占用。\n" + path);
             foreach (string item in Directory.EnumerateFileSystemEntries(path))
             {
+                token.ThrowIfCancellationRequested();
                 var name = Path.GetFileName(item);
                 Paths.ValidatePart(name);
                 string relative = Path.Combine(folder, name);
+                if (skipSinglePlayerMaps && Paths.Compare.Equals(relative, WorldMaps.Folder)) continue;
                 if (Paths.IsDirectory(item))
                 {
-                    foreach (var nested in Walk(game, relative)) yield return nested;
+                    foreach (var nested in Walk(game, relative, token, skipSinglePlayerMaps)) yield return nested;
                 }
                 else yield return relative;
             }
         }
 
-        public IEnumerable<string> Enumerate(string game)
+        public IEnumerable<string> Enumerate(string game, CancellationToken token)
         {
             foreach (string file in Files)
                 if (Paths.IsFile(Paths.Child(game, file))) yield return file;
             foreach (string dir in Folders)
-                foreach (string file in Walk(game, dir)) if (!IsMod(file)) yield return file;
+                foreach (string file in Walk(game, dir, token, true)) if (!IsMod(file)) yield return file;
         }
     }
 
@@ -95,6 +99,7 @@ namespace GtnhMigrator
         [DataMember] public string Action;
         // Preview-only information. Never trust content or source paths from a manifest.
         public string SourcePath, SourceHash, Note;
+        public long IncomingBytes, OriginalBytes;
         public byte[] Merged;
         public bool Writes { get { return Action == "Add" || Action == "Replace"; } }
     }
@@ -109,13 +114,28 @@ namespace GtnhMigrator
         [DataMember(IsRequired = true)] public List<Change> Files;
     }
 
+    internal sealed class PreviewOptions
+    {
+        public string OldOriginal, NewOriginal;
+        public bool IncludeWorlds = true, DownloadMissing;
+        public ConfigLibrary Library;
+        public CancellationToken Token = CancellationToken.None;
+    }
+
     internal sealed class Plan
     {
         public GameInstance Source, Target;
         public string BackupId, ManifestHash;
         public readonly List<Change> Files = new List<Change>();
         public readonly List<string> RenamedWorlds = new List<string>();
-        public string SettingsStatus, SettingsSources;
+        public readonly Dictionary<string, string> WorldNames = new Dictionary<string, string>(Paths.Compare);
+        public bool IncludeWorlds = true;
+        public long WriteBytes, BackupBytes;
+        public long? AvailableBytes;
+        public long RequiredBytes { get { return checked(WriteBytes + BackupBytes); } }
+        public bool InsufficientSpace { get { return AvailableBytes.HasValue && AvailableBytes.Value < RequiredBytes; } }
+        public string SettingsStatus, SettingsSources, SettingsWarning, LibraryStatus;
+        public CancellationToken PreviewToken;
         public int Skipped { get { return Files.Count(f => f.Action == "Skip"); } }
         public bool IsRollback { get { return BackupId != null; } }
         public int Adds { get { return Files.Count(f => f.Action == "Add"); } }
@@ -141,16 +161,40 @@ namespace GtnhMigrator
 
         internal static string Hash(string file)
         {
-            if (!Paths.IsFile(file)) return "";
-            using (var stream = File.OpenRead(file)) return Hash(stream);
+            long length;
+            return Hash(file, CancellationToken.None, out length);
         }
 
-        static void Verify(string file, string expected, string message)
+        internal static string Hash(string file, CancellationToken token, out long length)
+        {
+            token.ThrowIfCancellationRequested();
+            length = 0;
+            if (!Paths.IsFile(file)) return "";
+            using (var stream = File.OpenRead(file))
+            {
+                length = stream.Length;
+                if (!token.CanBeCanceled || length <= 1024 * 1024) return Hash(stream);
+                using (var sha = SHA256.Create())
+                {
+                    byte[] buffer = new byte[65536];
+                    int read;
+                    while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        sha.TransformBlock(buffer, 0, read, buffer, 0);
+                    }
+                    sha.TransformFinalBlock(buffer, 0, 0);
+                    return BitConverter.ToString(sha.Hash).Replace("-", "");
+                }
+            }
+        }
+
+        internal static void Verify(string file, string expected, string message)
         {
             if (Hash(file) != expected) throw new IOException(message + "\n" + file);
         }
 
-        static T WithTarget<T>(GameInstance target, Func<T> work)
+        static T WithTarget<T>(GameInstance target, Func<T> work, bool rollback = false)
         {
             // A BAT process and this EXE must not modify the same instance concurrently.
             string key = Hash(new MemoryStream(Encoding.UTF8.GetBytes(target.Root.ToUpperInvariant())));
@@ -162,7 +206,7 @@ namespace GtnhMigrator
                 if (!locked) throw new IOException("另一个迁移任务正在使用目标目录。");
                 try
                 {
-                    target.Recheck();
+                    target.Recheck(rollback);
                     return work();
                 }
                 finally { mutex.ReleaseMutex(); }
@@ -173,25 +217,42 @@ namespace GtnhMigrator
             string oldOriginal = null, string newOriginal = null, bool downloadMissing = false,
             ConfigLibrary library = null)
         {
+            return PreviewWithOptions(source, target, report, new PreviewOptions {
+                OldOriginal = oldOriginal, NewOriginal = newOriginal, DownloadMissing = downloadMissing, Library = library
+            });
+        }
+
+        public static Plan PreviewWithOptions(GameInstance source, GameInstance target,
+            Action<string> report, PreviewOptions options)
+        {
+            var token = options.Token;
+            token.ThrowIfCancellationRequested();
             if (source.Overlaps(target) || target.Overlaps(source))
                 throw new IOException("来源和目标重叠，请分别选择两个独立的 GTNH 游戏目录。");
             return WithTarget(target, () => {
                 source.Recheck();
-                var plan = new Plan { Source = source, Target = target };
+                var plan = new Plan { Source = source, Target = target, IncludeWorlds = options.IncludeWorlds, PreviewToken = token };
+                if (plan.IncludeWorlds) Worlds.Preview(plan, report, token);
                 foreach (var scope in Scope.All)
-                    foreach (var relative in scope.Enumerate(source.Game))
+                    foreach (var relative in scope.Enumerate(source.Game, token))
                     {
                         report("正在比较 " + (plan.Files.Count + 1) + " · " + relative);
-                        string after = Hash(Paths.Child(source.Game, relative));
+                        long incoming, original;
+                        string after = Hash(Paths.Child(source.Game, relative), token, out incoming);
                         if (after == "") throw new IOException("来源文件已移除。\n" + relative);
-                        string before = Hash(Paths.Child(target.Game, relative));
+                        string before = Hash(Paths.Child(target.Game, relative), token, out original);
                         plan.Files.Add(new Change {
                             Path = relative, Category = scope.Label, Before = before, After = after,
+                            IncomingBytes = incoming, OriginalBytes = original,
                             Action = before == after ? "Unchanged" : before == "" ? "Add" : "Replace"
                         });
                     }
-                Worlds.Preview(plan, report);
-                PackSettings.Preview(plan, oldOriginal, newOriginal, report, downloadMissing, library ?? new ConfigLibrary());
+                if (plan.IncludeWorlds) WorldMaps.Preview(plan, report, token);
+                token.ThrowIfCancellationRequested();
+                PackSettings.Preview(plan, options.OldOriginal, options.NewOriginal, report,
+                    options.DownloadMissing, options.Library ?? new ConfigLibrary());
+                token.ThrowIfCancellationRequested();
+                Storage.Measure(plan);
                 return plan;
             });
         }
@@ -214,15 +275,37 @@ namespace GtnhMigrator
 
         public static Plan PreviewRollback(GameInstance target, string id, Action<string> report)
         {
-            return WithTarget(target, () => ReadRollback(target, id, report));
+            return PreviewUndo(target, id, report, CancellationToken.None);
         }
 
-        static Plan ReadRollback(GameInstance target, string id, Action<string> report)
+        public static Plan PreviewUndo(GameInstance target, string id, Action<string> report, CancellationToken token)
         {
+            return WithTarget(target, () => ReadRollback(target, id, report, token), true);
+        }
+
+        // Hashing and decoding a large backup manifest both read from the
+        // same handle. Observe cancellation even before the first entry.
+        sealed class ManifestInput : FileStream
+        {
+            readonly CancellationToken token;
+            public ManifestInput(string path, CancellationToken token)
+                : base(path, FileMode.Open, FileAccess.Read, FileShare.Read) { this.token = token; }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                token.ThrowIfCancellationRequested();
+                return base.Read(buffer, offset, count);
+            }
+        }
+
+        static Plan ReadRollback(GameInstance target, string id, Action<string> report,
+            CancellationToken token = default(CancellationToken))
+        {
+            token.ThrowIfCancellationRequested();
             string backup = Backup(target, id);
             var plan = new Plan { Target = target, BackupId = id };
             Manifest data;
-            using (var stream = File.OpenRead(Paths.Child(backup, "manifest.json")))
+            using (var stream = new ManifestInput(Paths.Child(backup, "manifest.json"), token))
             {
                 plan.ManifestHash = Hash(stream);
                 stream.Position = 0;
@@ -231,12 +314,14 @@ namespace GtnhMigrator
                     stream.Position = 0;
                 data = (Manifest)Serializer().ReadObject(stream);
             }
+            token.ThrowIfCancellationRequested();
             if (data == null || data.Files == null || !Paths.Compare.Equals(data.Target, target.Root) ||
                 (data.Game != null && !Paths.Compare.Equals(data.Game, target.Game)))
                 throw new IOException("这份备份不属于当前目标目录，或缺少迁移清单。");
             var names = new HashSet<string>(Paths.Compare);
             foreach (var file in data.Files)
             {
+                token.ThrowIfCancellationRequested();
                 if (file == null || file.Before == null || !Digest.IsMatch(file.After ?? "") ||
                     (file.Before != "" && !Digest.IsMatch(file.Before)) || !names.Add(file.Path))
                     throw new IOException("备份清单中有无效或重复的记录。");
@@ -244,59 +329,37 @@ namespace GtnhMigrator
                 if (file.Category == PackSettings.Label && file.Before == "")
                     throw new IOException("配置备份缺少原件记录。\n" + file.Path);
                 report("正在检查备份 " + (plan.Files.Count + 1) + " / " + data.Files.Count);
-                file.Action = NeedsRestore(file, target, backup) ?
+                file.Action = NeedsRestore(file, target, backup, token) ?
                     (file.Before == "" ? "Add" : "Replace") : "Unchanged";
                 plan.Files.Add(file);
             }
-            Worlds.ValidateRollback(target, backup, plan.Files);
+            Worlds.ValidateRollback(target, backup, plan.Files, token);
+            token.ThrowIfCancellationRequested();
+            Storage.Measure(plan);
             return plan;
         }
 
-        static bool NeedsRestore(Change file, GameInstance target, string backup)
+        static bool NeedsRestore(Change file, GameInstance target, string backup, CancellationToken token)
         {
-            string current = Hash(Paths.Child(target.Game, file.Path));
+            long ignored;
+            string current = Hash(Paths.Child(target.Game, file.Path), token, out ignored);
             if (current == file.Before) return false;
             if (current != file.After)
                 throw new IOException("迁移后这个文件已被改动，已停止回滚以保留更改。\n" + file.Path);
-            if (file.Before != "")
-                Verify(Paths.Child(backup, @"before\" + file.Path), file.Before, "备份文件缺失或损坏。");
+            if (file.Before != "" && Hash(Paths.Child(backup, @"before\" + file.Path), token, out file.IncomingBytes) != file.Before)
+                throw new IOException("备份文件缺失或损坏。\n" + file.Path);
+            Rollback.CheckAccess(target, file);
             return true;
         }
 
-        static void Stage(string from, string to, string expected)
+        internal static void Stage(string from, string to, string expected)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(to));
             File.Copy(from, to, false);
             Verify(to, expected, "文件内容已变化，请重新预览。");
         }
 
-        static void Restore(GameInstance target, string backup, IList<Change> files, Action<string> report)
-        {
-            Worlds.Revert(target, backup, files, report);
-            files = files.Where(f => f.Category != Worlds.Label).ToList();
-            for (int i = 0; i < files.Count; i++)
-            {
-                var file = files[i];
-                report("正在回滚 " + (i + 1) + " / " + files.Count + " · " + file.Path);
-                string dest = Paths.Child(target.Game, file.Path);
-                if (file.Before == "")
-                {
-                    Verify(dest, file.After, "目标文件已变化，已停止回滚。");
-                    File.Delete(dest);
-                }
-                else
-                {
-                    string temp = Paths.Child(backup, Guid.NewGuid().ToString("N") + ".tmp");
-                    try
-                    {
-                        Stage(Paths.Child(backup, @"before\" + file.Path), temp, file.Before);
-                        Verify(dest, file.After, "目标文件已变化，已停止回滚。");
-                        File.Replace(temp, dest, null, true);
-                    }
-                    finally { File.Delete(temp); }
-                }
-            }
-        }
+        // Apply always rechecks the preview under the target mutex.
 
         public static string Apply(Plan plan, Action<string> report)
         {
@@ -309,11 +372,13 @@ namespace GtnhMigrator
                         !check.Files.Select(f => f.Action).SequenceEqual(plan.Files.Select(f => f.Action)))
                         throw new IOException("备份或目标文件发生变化，请重新预览。");
                     string backup = Backup(plan.Target, plan.BackupId);
-                    Restore(plan.Target, backup, check.Files.Where(f => f.Writes).ToList(), report);
+                    Storage.RequireSpace(check);
+                    Rollback.Restore(plan.Target, backup, check.Files.Where(f => f.Writes).ToList(), report);
                     return backup;
                 }
+                Storage.RequireSpace(plan);
                 return CopyPlan(plan, report);
-            });
+            }, plan.IsRollback);
         }
 
         static string CopyPlan(Plan plan, Action<string> report)
@@ -321,6 +386,7 @@ namespace GtnhMigrator
             plan.Source.Recheck();
             var changes = plan.Files.Where(f => f.Writes).OrderBy(f => f.Category == Worlds.Label).ToList();
             Worlds.ValidateTargets(plan, changes, false);
+            WorldMaps.ValidateTargets(plan, changes);
             string id = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
                 + "-" + Guid.NewGuid().ToString("N").Substring(0, 8);
             string backup = Backup(plan.Target, id);
@@ -352,6 +418,7 @@ namespace GtnhMigrator
                             Paths.Child(backup, @"before\" + file.Path), file.Before);
                 }
                 Worlds.ValidateTargets(plan, changes, true);
+                WorldMaps.ValidateTargets(plan, changes);
                 using (var output = new FileStream(manifest + ".tmp", FileMode.CreateNew, FileAccess.Write))
                 {
                     output.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
@@ -392,7 +459,7 @@ namespace GtnhMigrator
             }
             catch (Exception error)
             {
-                try { Restore(plan.Target, backup, applied, report); }
+                try { Rollback.Restore(plan.Target, backup, applied, report); }
                 catch (Exception recovery)
                 {
                     throw new IOException(error.Message + "\n自动回滚未完成。请检查备份。\n" + backup + "\n" + recovery.Message, error);

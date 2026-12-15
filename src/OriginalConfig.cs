@@ -39,10 +39,14 @@ namespace GtnhMigrator
                 RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
             foreach (var dir in Locations(instance).Distinct(Paths.Compare))
             {
+                plan.PreviewToken.ThrowIfCancellationRequested();
                 try
                 {
                     if (!Directory.Exists(dir)) continue;
-                    var files = Directory.GetFiles(dir, "*.zip").Where(f => pattern.IsMatch(Path.GetFileName(f)))
+                    var files = Directory.EnumerateFiles(dir, "*.zip").Where(f => {
+                        plan.PreviewToken.ThrowIfCancellationRequested();
+                        return pattern.IsMatch(Path.GetFileName(f));
+                    })
                         .OrderByDescending(f => f.IndexOf("_Java_17", StringComparison.OrdinalIgnoreCase) >= 0);
                     // A partial download must not hide another local copy or a valid cache.
                     foreach (var file in files)
@@ -84,7 +88,7 @@ namespace GtnhMigrator
                 else
                 {
                     if (!File.Exists(path)) throw new InvalidDataException("找不到 GTNH " + version + " 的原包。");
-                    result.LoadArchive(path);
+                    result.LoadArchive(path, plan.PreviewToken);
                 }
                 string detected = result.Property(Marker, "displayedModpackVersion");
                 string legacy = result.Property(Legacy, "S:ModPackVersion");
@@ -95,12 +99,13 @@ namespace GtnhMigrator
             catch { result.Dispose(); throw; }
         }
 
-        void LoadArchive(string path)
+        void LoadArchive(string path, System.Threading.CancellationToken token)
         {
             zip = ZipFile.OpenRead(path);
             var prefixes = new HashSet<string>(Paths.Compare);
             foreach (var item in zip.Entries)
             {
+                token.ThrowIfCancellationRequested();
                 var name = item.FullName.Replace('/', '\\');
                 foreach (string suffix in new[] { Marker, Legacy })
                     if (Paths.Compare.Equals(name, suffix) || name.EndsWith("\\" + suffix, StringComparison.OrdinalIgnoreCase))
@@ -110,6 +115,7 @@ namespace GtnhMigrator
             string prefix = prefixes.First();
             foreach (var item in zip.Entries)
             {
+                token.ThrowIfCancellationRequested();
                 var name = item.FullName.Replace('/', '\\');
                 if (Paths.Compare.Equals(name, prefix + "server.properties") || Paths.Compare.Equals(name, prefix + "eula.txt"))
                     throw new InvalidDataException("请选择客户端 ZIP，不能用服务端包。");
@@ -157,6 +163,7 @@ namespace GtnhMigrator
                 bool notice = false, hasSettings = false;
                 foreach (var item in pack.zip.Entries)
                 {
+                    plan.PreviewToken.ThrowIfCancellationRequested();
                     if (item.Length > Limit || (size += item.Length) > 64L * 1024 * 1024)
                         throw new InvalidDataException("配置库解压大小超过限制。");
                     string name = item.FullName.Replace('/', '\\');

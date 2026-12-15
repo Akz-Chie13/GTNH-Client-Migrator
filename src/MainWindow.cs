@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Versioning;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,7 +20,7 @@ using System.Windows.Threading;
 [assembly: AssemblyTitle("GTNH 客户端迁移")]
 [assembly: AssemblyProduct("GTNH Client Migrator")]
 [assembly: AssemblyDescription("GT New Horizons 跨目录客户端迁移与回滚工具")]
-[assembly: AssemblyVersion("1.2.3.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
 [assembly: TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace GtnhMigrator
@@ -43,7 +44,7 @@ namespace GtnhMigrator
         }
     }
 
-    internal sealed class MainWindow
+    internal sealed partial class MainWindow
     {
         internal readonly Window View;
         readonly TextBox source, target;
@@ -53,6 +54,7 @@ namespace GtnhMigrator
         readonly ProgressBar toastProgress;
         AnimationClock toastClock;
         bool rollback, busy, settingsOpen;
+        CancellationTokenSource previewStop;
         bool downloadMissing = true;
         Plan preview;
         string backupId, oldOriginal = "", newOriginal = "";
@@ -93,6 +95,8 @@ namespace GtnhMigrator
             Connect(source);
             Connect(target);
             ConnectSettings();
+            ConnectPreview();
+            Label("AppVersion").Text = "GTNH Client Migrator   v" + assembly.GetName().Version.ToString(3);
             Button("MoveMode").Click += (s, e) => Navigate(false);
             Button("UndoMode").Click += (s, e) => Navigate(true);
             Button("Swap").Click += (s, e) => {
@@ -129,8 +133,13 @@ namespace GtnhMigrator
                 if (String.IsNullOrWhiteSpace(path)) return;
                 try
                 {
-                    var game = await Task.Run(() => GameInstance.Open(path));
+                    bool restore = rollback && box == target;
+                    var game = await Task.Run(() => restore ? GameInstance.OpenForRollback(path) : GameInstance.Open(path));
                     if (box.Text == path) Describe(box, game);
+                }
+                catch (ServerDirectoryException)
+                {
+                    if (box.Text == path && !busy) Label(box.Name + "Info").Text = "检测到服务端目录，请重新选择客户端实例。";
                 }
                 catch (Exception)
                 {
@@ -211,6 +220,7 @@ namespace GtnhMigrator
             Label("FirstLabel").Text = undo ? "目标实例" : "来源实例";
             Label("SecondLabel").Text = undo ? "迁移备份" : "目标实例";
             Label("TableTitle").Text = undo ? "回滚内容" : "迁移内容";
+            Get<CheckBox>("IncludeWorlds").Visibility = undo ? Visibility.Collapsed : Visibility.Visible;
             Label("AddTitle").Text = undo ? "撤销新增" : "新增";
             Label("ReplaceTitle").Text = undo ? "还原" : "覆盖";
             Label("SameTitle").Text = undo ? "无需还原" : "不变";
@@ -229,6 +239,7 @@ namespace GtnhMigrator
         void ResetPlan()
         {
             preview = null;
+            ShowInstances();
             ShowRows(null);
             SetStatus("", "");
             UpdateButtons();
@@ -281,6 +292,9 @@ namespace GtnhMigrator
         void SetStatus(string title, string caption)
         {
             if (title.Length > 0) HideToast();
+            Button("ShowReplacements").Visibility = Label("StorageSummary").Visibility = Visibility.Collapsed;
+            note.ClearValue(TextBlock.ForegroundProperty);
+            Get<System.Windows.Shapes.Path>("StatusIcon").Stroke = (Brush)View.Resources["Teal"];
             Get<DockPanel>("WorkStatus").Visibility = title.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             status.Text = title;
             note.Text = caption;
@@ -293,7 +307,9 @@ namespace GtnhMigrator
             bool path = !String.IsNullOrWhiteSpace(target.Text);
             details.Visibility = hasPlan && preview.Files.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             recheck.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
-            primary.IsEnabled = !busy && path && (rollback || !String.IsNullOrWhiteSpace(source.Text));
+            primary.IsEnabled = !busy && path && (rollback || !String.IsNullOrWhiteSpace(source.Text)) &&
+                !(ready && preview.InsufficientSpace);
+            Button("CancelPreview").Visibility = previewStop == null ? Visibility.Collapsed : Visibility.Visible;
             Button("BackupPicker").IsEnabled = Button("Refresh").IsEnabled = path;
             Label("PrimaryText").Text = busy ? "处理中" :
                 ready ? (rollback ? "开始回滚" : "开始迁移") :
@@ -305,6 +321,8 @@ namespace GtnhMigrator
             busy = active;
             if (active) HideToast();
             Get<Grid>("Inputs").IsEnabled = !active;
+            Get<Border>("SummaryCard").IsEnabled = Get<Grid>("PreviewTable").IsEnabled = !active;
+            Button("ShowReplacements").IsEnabled = !active;
             Get<StackPanel>("Navigation").IsEnabled = !active;
             recheck.IsEnabled = details.IsEnabled = !active;
             Get<ProgressBar>("Progress").Visibility = active ? Visibility.Visible : Visibility.Collapsed;
@@ -317,6 +335,11 @@ namespace GtnhMigrator
             if (busy) return;
             SetBusy(true);
             try { await task(); }
+            catch (OperationCanceledException)
+            {
+                ResetPlan();
+                ShowToast("已取消预览");
+            }
             catch (Exception ex)
             {
                 ResetPlan();
@@ -329,7 +352,10 @@ namespace GtnhMigrator
         Action<string> Reporter()
         {
             var timer = Stopwatch.StartNew();
-            var progress = new Progress<string>(line => { if (busy) note.Text = line; });
+            var request = previewStop;
+            var progress = new Progress<string>(line => {
+                if (busy && previewStop == request && (request == null || !request.IsCancellationRequested)) note.Text = line;
+            });
             return line => {
                 // A network request can start within the first 90 ms and take seconds.
                 if (timer.ElapsedMilliseconds < 90 && !line.StartsWith("配置库", StringComparison.Ordinal)) return;
@@ -354,18 +380,22 @@ namespace GtnhMigrator
         }
 
         // A folder may refer to one game, a Prism data directory or a launcher collection.
-        async Task<GameInstance> Resolve(TextBox box)
+        async Task<GameInstance> Resolve(TextBox box, CancellationToken token = default(CancellationToken))
         {
             string path = box.Text;
             var match = await Task.Run(() => {
-                try { return Tuple.Create(GameInstance.Open(path), (List<GameInstance>)null); }
+                try { return Tuple.Create(rollback && box == target ? GameInstance.OpenForRollback(path) :
+                    GameInstance.Open(path), (List<GameInstance>)null); }
+                catch (ServerDirectoryException) { throw; }
                 catch (IOException)
                 {
-                    var found = Discovery.FindUnder(path);
+                    token.ThrowIfCancellationRequested();
+                    var found = Discovery.FindUnder(path, false, token);
                     if (found.Count == 0) throw;
                     return Tuple.Create((GameInstance)null, found);
                 }
-            });
+            }, token);
+            token.ThrowIfCancellationRequested();
             if (match.Item1 != null)
             {
                 Describe(box, match.Item1);
@@ -457,20 +487,12 @@ namespace GtnhMigrator
             Get<ScrollViewer>("SettingsPage").SizeChanged += (s, e) => {
                 bool compact = e.NewSize.Height < 540;
                 Get<StackPanel>("SettingsBody").Margin = compact ? new Thickness(24, 10, 24, 10) : new Thickness(24, 19, 24, 18);
-                Label("SettingsTitle").Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                Get<DockPanel>("SettingsTitle").Margin = new Thickness(1, 0, 0, compact ? 7 : 15);
                 Get<Border>("OriginalHeader").Height = Get<Border>("LibraryHeader").Height = compact ? 43 : 55;
                 Get<StackPanel>("OriginalFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 18, 23, 21);
                 Get<DockPanel>("LibraryFields").Margin = compact ? new Thickness(23, 10, 23, 10) : new Thickness(23, 17, 23, 19);
             };
-            Button("SettingsMode").Click += (s, e) => {
-                if (busy) return;
-                if (settingsOpen) { Navigate(rollback); return; }
-                Get<TextBox>("OldPath").Text = oldOriginal;
-                Get<TextBox>("NewPath").Text = newOriginal;
-                Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
-                ShowSettings(true);
-                Get<ScrollViewer>("SettingsPage").ScrollToTop();
-            };
+            Button("SettingsMode").Click += (s, e) => ToggleSettings();
             var downloads = Get<CheckBox>("DownloadMissing");
             downloads.Checked += (s, e) => {
                 if (settingsOpen) ShowToast("已开启按需下载");
@@ -512,6 +534,17 @@ namespace GtnhMigrator
             }
         }
 
+        void ToggleSettings()
+        {
+            if (busy) return;
+            if (settingsOpen) { Navigate(rollback); return; }
+            Get<TextBox>("OldPath").Text = oldOriginal;
+            Get<TextBox>("NewPath").Text = newOriginal;
+            Get<CheckBox>("DownloadMissing").IsChecked = downloadMissing;
+            ShowSettings(true);
+            Get<ScrollViewer>("SettingsPage").ScrollToTop();
+        }
+
         void ShowSettings(bool open)
         {
             HideToast();
@@ -551,30 +584,54 @@ namespace GtnhMigrator
         void Preview()
         {
             Run(async () => {
-                ResetPlan();
-                var from = rollback ? null : await Resolve(source);
-                if (!rollback && from == null) return;
-                var to = await Resolve(target);
-                if (to == null) return;
-                SetStatus(rollback ? "正在校验备份…" : "正在比较文件…", "预览期间不会写入游戏目录。");
-                var report = Reporter();
-                var plan = await Task.Run(() => rollback ?
-                    Migration.PreviewRollback(to, backupId, report) :
-                    Migration.Preview(from, to, report, oldOriginal, newOriginal, downloadMissing));
-                ShowPreview(plan);
+                using (var stop = new CancellationTokenSource())
+                {
+                    previewStop = stop;
+                    Button("CancelPreview").IsEnabled = true;
+                    try
+                    {
+                        ResetPlan();
+                        SetStatus(rollback ? "正在校验备份…" : "正在比较文件…", "预览期间不会写入游戏目录。");
+                        var from = rollback ? null : await Resolve(source, stop.Token);
+                        if (!rollback && from == null) { ResetPlan(); return; }
+                        var to = await Resolve(target, stop.Token);
+                        if (to == null) { ResetPlan(); return; }
+                        var report = Reporter();
+                        var options = new PreviewOptions {
+                            OldOriginal = oldOriginal, NewOriginal = newOriginal, DownloadMissing = downloadMissing,
+                            IncludeWorlds = Get<CheckBox>("IncludeWorlds").IsChecked == true, Token = stop.Token
+                        };
+                        var plan = await Task.Run(() => rollback ?
+                            Migration.PreviewUndo(to, backupId, report, stop.Token) :
+                            Migration.PreviewWithOptions(from, to, report, options), stop.Token);
+                        stop.Token.ThrowIfCancellationRequested();
+                        ShowPreview(plan);
+                    }
+                    finally { previewStop = null; }
+                }
             });
+        }
+
+        void CancelPreview()
+        {
+            if (previewStop == null || previewStop.IsCancellationRequested) return;
+            Button("CancelPreview").IsEnabled = false;
+            SetStatus("正在取消预览…", "正在结束当前读取。");
+            previewStop.Cancel();
         }
 
         internal void ShowPreview(Plan plan)
         {
             preview = plan;
+            ShowInstances();
             ShowRows(plan);
             string title = plan.Count == 0 ? (rollback ? "已回滚，无需再次还原" :
-                plan.Skipped > 0 ? "无需写入，部分配置已跳过" : "没有需要迁移的文件") :
+                plan.Skipped > 0 || plan.SettingsWarning != null ? "无需写入，部分内容已跳过" : "没有需要迁移的文件") :
                 (rollback ? "将撤销新增 " + plan.Adds + " 项，还原 " + plan.Replaces + " 项" :
-                "将新增 " + plan.Adds + " 项，覆盖并备份 " + plan.Replaces + " 项");
-            SetStatus(title, !rollback ? plan.SettingsStatus :
-                plan.Count == 0 ? "可更换目录或重新预览。" : "请核对目标目录，并在继续前关闭 Minecraft。");
+                String.Format("新增 {0:N0} 个文件，覆盖 {1:N0} 个", plan.Adds, plan.Replaces));
+            SetStatus(title, rollback ? (plan.Count == 0 ? "可更换目录或重新预览。" : "请核对目标目录，并在继续前关闭 Minecraft。") :
+                plan.Replaces > 0 ? "覆盖前将自动备份" : plan.Count > 0 ? "不覆盖已有文件" : "可更换目录或重新预览。");
+            ShowCosts(plan);
             UpdateButtons();
         }
 
@@ -585,7 +642,9 @@ namespace GtnhMigrator
             string message = (rollback ? "备份编号  " + plan.BackupId : "来源  GTNH " + plan.Source.Version + "\n" + plan.Source.Game)
                 + "\n\n目标  GTNH " + plan.Target.Version + "\n" + plan.Target.Game
                 + "\n\n" + status.Text + "。\n" + (rollback ? "将撤销新增文件，迁入的世界会移回备份目录。" :
-                    plan.SettingsStatus + "。\n备份保存在目标的 .gtnh-migration 文件夹。")
+                    Label("StorageSummary").Text + "\n" + plan.SettingsStatus + "。" +
+                    (plan.IncludeWorlds ? "" : "\n本次不迁移单人世界及对应的地图和路标。") +
+                    MapWarning(plan) + "\n备份保存在目标的 .gtnh-migration 文件夹。")
                 + (plan.RenamedWorlds.Count == 0 ? "" : "\n\n同名世界将另存 " + plan.RenamedWorlds.Count + " 份。\n" +
                     String.Join("\n", plan.RenamedWorlds.Take(4)))
                 + "\n\n请确认已关闭 Minecraft。是否继续？";
@@ -618,7 +677,11 @@ namespace GtnhMigrator
             Get<ItemsControl>("Rows").ItemsSource = Scope.All.Select((scope, i) => {
                 var files = plan == null ? null : plan.Files.Where(x => x.Category == scope.Label).ToList();
                 bool uncheckedSettings = scope.Label == PackSettings.Label && !rollback && plan != null && plan.SettingsSources == null;
-                Func<string, string> count = action => files == null || uncheckedSettings ? "—" : files.Count(x => x.Action == action).ToString("N0");
+                Func<string, string> count = action => {
+                    if (uncheckedSettings) return "";
+                    int n = files == null ? 0 : files.Count(x => x.Action == action);
+                    return n == 0 ? "—" : n.ToString("N0");
+                };
                 string locations = String.Join("、", scope.Files.Concat(scope.Folders));
                 string summary = scope.Folders.Length > 1 ? Path.GetDirectoryName(scope.Folders[0]) : locations;
                 string worldCount = "";
@@ -626,7 +689,12 @@ namespace GtnhMigrator
                 {
                     summary = "saves";
                     locations = "同名存档有差异时另存，不合并区块。";
-                    if (plan != null)
+                    if (!rollback && !(plan != null ? plan.IncludeWorlds : Get<CheckBox>("IncludeWorlds").IsChecked == true))
+                    {
+                        worldCount = "本次不迁移";
+                        locations = "已排除单人世界及对应的地图和路标，多人地图仍会比对。";
+                    }
+                    else if (plan != null)
                     {
                         var worlds = Worlds.Groups(files).Select(x => x.Key).ToArray();
                         worldCount = worlds.Length + " 个世界" +
@@ -634,6 +702,7 @@ namespace GtnhMigrator
                         locations = worlds.Length == 0 ? "没有单人世界" : String.Join("\n", worlds);
                     }
                 }
+                if (scope.Label == WorldMaps.Label && plan != null) locations += MapWarning(plan);
                 if (scope.Label == PackSettings.Label)
                 {
                     summary = "config";
@@ -643,6 +712,11 @@ namespace GtnhMigrator
                 }
                 return new {
                     Title = scope.Label, Icon = Icons[i], WorldCount = worldCount,
+                    RowBackground = uncheckedSettings ? "#FFF8EF" : "Transparent",
+                    Corners = new CornerRadius(0, 0, uncheckedSettings ? 11 : 0, uncheckedSettings ? 11 : 0),
+                    WarningVisibility = uncheckedSettings ? Visibility.Visible : Visibility.Collapsed,
+                    Warning = uncheckedSettings ? "已跳过，" + (plan.SettingsWarning ?? "原包不可用") : "",
+                    Badge = files != null && files.Any(f => f.Action == "Replace") ? "#FFF0D8" : "Transparent",
                     Locations = locations, Summary = summary,
                     Divider = new Thickness(0, 0, 0, i == Scope.All.Length - 1 ? 0 : 1),
                     Add = count("Add"), Replace = count("Replace"), Same = count("Unchanged"), Skip = count("Skip")
@@ -650,7 +724,7 @@ namespace GtnhMigrator
             }).ToList();
         }
 
-        void ShowDetails()
+        void ShowDetails(bool replacements = false)
         {
             if (preview == null) return;
             var dialog = new Window {
@@ -658,30 +732,34 @@ namespace GtnhMigrator
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Width = Math.Min(850, View.ActualWidth - 25), Height = Math.Min(560, View.ActualHeight - 25),
                 MinWidth = 560, MinHeight = 320, FontFamily = View.FontFamily, FontSize = 14, Icon = View.Icon,
-                Content = FileList(), ShowInTaskbar = false, UseLayoutRounding = true
+                Content = FileList(replacements), ShowInTaskbar = false, UseLayoutRounding = true
             };
             dialog.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape) dialog.Close(); };
             dialog.ShowDialog();
         }
 
-        internal FrameworkElement FileList()
+        internal FrameworkElement FileList(bool replacements = false)
         {
             var pane = (FrameworkElement)((DataTemplate)View.Resources["FilesPane"]).LoadContent();
             var list = (DataGrid)pane.FindName("Files");
             var search = (TextBox)pane.FindName("Search");
             var only = (CheckBox)pane.FindName("ChangesOnly");
+            var replaced = (CheckBox)pane.FindName("ReplacementsOnly");
+            replaced.Content = rollback ? "只看还原项" : "只看覆盖项";
+            replaced.IsChecked = replacements;
             var total = (TextBlock)pane.FindName("FileCount");
             var files = preview.Files.OrderBy(x => x.Writes ? 0 : x.Action == "Skip" ? 1 : 2).Select(x => new {
                 Action = x.Action == "Add" ? (rollback ? "撤销新增" : "新增") :
                          x.Action == "Replace" ? (rollback ? "还原" : x.Category == PackSettings.Label ? "合并并备份" : "覆盖并备份") :
                          x.Action == "Skip" ? "跳过" : (rollback ? "无需还原" : "不变"),
-                Path = x.Path, Changed = x.Writes, Note = x.Note ?? ""
+                Path = x.Path, Changed = x.Writes, Replaced = x.Action == "Replace", Note = x.Note ?? ""
             }).ToList();
             Action filter = () => {
                 string term = search.Text.Trim();
                 string normalized = term.Replace('/', '\\');
                 bool changes = only.IsChecked == true;
-                var shown = files.Where(x => (!changes || x.Changed) &&
+                bool replace = replaced.IsChecked == true;
+                var shown = files.Where(x => (!changes || x.Changed) && (!replace || x.Replaced) &&
                     (x.Path.IndexOf(normalized, StringComparison.OrdinalIgnoreCase) >= 0 ||
                      x.Note.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)).ToList();
                 list.ItemsSource = shown;
@@ -689,7 +767,8 @@ namespace GtnhMigrator
             };
             filter();
             search.TextChanged += (s, e) => filter();
-            only.Click += (s, e) => filter();
+            only.Click += (s, e) => { if (only.IsChecked == true) replaced.IsChecked = false; filter(); };
+            replaced.Click += (s, e) => { if (replaced.IsChecked == true) only.IsChecked = false; filter(); };
             return pane;
         }
     }
