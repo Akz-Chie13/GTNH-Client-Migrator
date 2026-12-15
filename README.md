@@ -79,7 +79,7 @@ Windows 上的 GT New Horizons 客户端迁移工具。把单人世界和个人�
 
 - 预览时先检查 `%LOCALAPPDATA%\GTNH-Client-Migrator\config-v1` 中的配置库缓存。校验通过的配置包可离线使用。应用不再扫描本地客户端 ZIP、`originals` 目录或其他实例来查找原版配置。
 - 按需下载默认开启。缺少缓存时，程序只向 GitHub 配置库请求正式版索引和所需的配置包。同一版本只取一份，最多下载两个小包。程序会检查文件大小、SHA-256、压缩包内容和 GTNH 版本。请求不包含本地路径、存档或个人设置，也不下载完整客户端或模组。关闭开关后只用缓存。
-- [配置库](https://github.com/Akz-Chie13/GTNH-Client-Migrator/tree/config-library) 从 GTNH 2.9.0 起自动收录正式版。没有可用配置时，预览中的「整合包设置」会显示跳过原因。鼠标悬停在 `config` 上可查看详情。
+- [配置库](https://github.com/Akz-Chie13/GTNH-Client-Migrator/tree/config-library) 从 GTNH 2.9.0 起自动收录正式版。遇到网络超时或服务暂不可用时，会在 GitHub 原始文件地址和同一仓库的 [GitHub API](https://docs.github.com/en/rest/repos/contents#get-repository-content) 之间切换，每个文件最多重试一次。两条路径使用相同的校验规则。没有可用配置时，预览中的「整合包设置」会显示跳过原因。鼠标悬停在 `config` 上可查看详情。
 - 交换实例、切换按需下载或取消预览等操作会在左下角显示单行提示。底部进度条在 5 秒内走满后自动收起，悬停可暂停，也可以点击右侧 × 关闭。
 
 
@@ -107,7 +107,7 @@ JSON 对象数组需要在新旧原版配置和两个实例中都有可对应的
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
 ```
 
-一次编译同时更新 `dist\GTNH-Client-Migrator.exe` 和 `dist\GTNH-Client-Migrator-1.4.0.exe`，并核对清单版本、程序集版本、文件版本和 SHA-256。两份任选其一即可。构建前关闭正在运行的这两个文件。旧命令的 `-Versioned` 参数仍可使用，两份文件都会更新。省略 `-Test` 可只构建应用。
+一次编译同时更新 `dist\GTNH-Client-Migrator.exe` 和 `dist\GTNH-Client-Migrator-1.4.1.exe`，并核对清单版本、程序集版本、文件版本和 SHA-256。两份任选其一即可。构建前关闭正在运行的这两个文件。旧命令的 `-Versioned` 参数仍可使用，两份文件都会更新。省略 `-Test` 可只构建应用。
 
 测试使用临时实例和模拟下载，覆盖跨目录复制、同名世界和地图、设置换序与冲突、缓存校验、回滚中断与恢复、原 BAT 兼容、界面操作、更新校验和运行中的 EXE 恢复。窗口预览图输出到 `build`。下方的 Python 离线测试用于验证配置库脚本。
 

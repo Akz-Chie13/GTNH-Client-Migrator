@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GtnhMigrator
@@ -153,12 +154,70 @@ namespace GtnhMigrator
             badPack(new byte[20], "malformed ZIP");
 
             var partial = new ConfigLibrary(Path.Combine(root, "Library-Partial"), (uri, limit) => {
-                if (uri.AbsoluteUri.EndsWith(second)) throw new HttpRequestException();
+                if (uri.AbsolutePath.EndsWith(second)) throw new HttpRequestException();
                 return fixture(uri, limit);
             });
             Check(Migration.Preview(a, b, Quiet, null, null, true, partial).SettingsSources == null &&
                 Migration.Preview(a, same, Quiet, null, null, false, partial).Replaces == 1,
                 "second download failure preserves the verified first version without partial merge");
+
+            Func<string, string> api = path => ConfigLibrary.ContentsUrl + path + "?ref=config-library";
+            var attempts = new List<string>();
+            var reports = new List<string>();
+            var fallback = new ConfigLibrary(Path.Combine(root, "Fallback-Pack"), (uri, limit) => {
+                attempts.Add(uri.AbsoluteUri);
+                if (uri.AbsoluteUri == ConfigLibrary.BaseUrl + "index.json") return index;
+                if (uri.AbsoluteUri == ConfigLibrary.BaseUrl + first) throw new TaskCanceledException();
+                if (uri.AbsoluteUri == api(first) && limit == oldPack.Length) return oldPack;
+                if (uri.AbsoluteUri == api(second) && limit == newPack.Length) return newPack;
+                throw new Exception("Unexpected retry: " + uri);
+            });
+            var retried = Migration.Preview(a, b, reports.Add, null, null, true, fallback);
+            Check(retried.Replaces == 1 && attempts.SequenceEqual(new[] {
+                ConfigLibrary.BaseUrl + "index.json", ConfigLibrary.BaseUrl + first, api(first), api(second)
+            }) && reports.Any(line => line.Contains("GitHub API")), "retry one timed-out pack, then use the working host");
+            Check(Migration.Preview(a, b, Quiet, null, null, false, fallback).Replaces == 1 && attempts.Count == 4,
+                "fallback downloads are verified and reused offline");
+            attempts.Clear();
+            var alternate = new ConfigLibrary(Path.Combine(root, "Fallback-Index"), (uri, limit) => {
+                attempts.Add(uri.AbsoluteUri);
+                if (uri.AbsoluteUri == ConfigLibrary.BaseUrl + "index.json") throw new HttpRequestException();
+                if (uri.AbsoluteUri == api("index.json")) return index;
+                if (uri.AbsoluteUri == api(first)) throw new IOException("rate limited");
+                if (uri.AbsoluteUri == ConfigLibrary.BaseUrl + first) return oldPack;
+                throw new Exception("Unexpected index fallback: " + uri);
+            });
+            Check(Migration.Preview(a, same, Quiet, null, null, true, alternate).Replaces == 1 &&
+                attempts.SequenceEqual(new[] { ConfigLibrary.BaseUrl + "index.json", api("index.json"),
+                    api(first), ConfigLibrary.BaseUrl + first }), "both endpoints can recover without another index request");
+            int count = 0;
+            reject((u, n) => { count++; throw new HttpRequestException(); }, "both hosts offline");
+            Check(count == 2, "never retry indefinitely");
+            count = 0;
+            reject((u, n) => { count++; return count == 1 ? index : new byte[n]; }, "no retry on a bad hash");
+            Check(count == 2, "invalid payload cannot trigger alternate download");
+            count = 0;
+            reject((u, n) => {
+                count++;
+                if (u.Host != "api.github.com") throw new HttpRequestException();
+                return u.AbsoluteUri == api("index.json") ? index : new byte[n];
+            }, "fallback hash mismatch");
+            Check(count == 3, "bad fallback package stops before caching or changing endpoint");
+            using (var cancel = new CancellationTokenSource())
+            {
+                count = 0;
+                var stopped = new ConfigLibrary(rejected, (u, n) => {
+                    count++; cancel.Cancel(); throw new TaskCanceledException();
+                });
+                try
+                {
+                    Migration.PreviewWithOptions(a, b, Quiet, new PreviewOptions {
+                        Library = stopped, Token = cancel.Token, DownloadMissing = true
+                    });
+                    throw new Exception("Cancellation treated as a timeout");
+                }
+                catch (OperationCanceledException) { Check(count == 1, "no fallback after user cancellation"); }
+            }
         }
     }
 }
